@@ -65,6 +65,12 @@ export class WhotRoom {
         server.addEventListener('close', () => {
             const session = this.sessions.get(server);
             this.sessions.delete(server);
+            if (this.sessions.size === 0) {
+                // Everyone left: reset room so the 4-digit code is immediately fresh
+                this.players = [];
+                this.gameState = null;
+                return;
+            }
             if (session && !this.gameState) {
                 this.players = this.players
                     .filter(p => p.id !== session.playerId)

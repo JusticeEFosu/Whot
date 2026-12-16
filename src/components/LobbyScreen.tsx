@@ -84,14 +84,14 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                             onClick={() => { setIsOnline(false); onLeaveRoom(); }}
                             className={`whot-lobby__pill ${!isOnline ? 'whot-lobby__pill--active' : ''}`}
                         >
-                            Solo (AI)
+                            Solo
                         </button>
                         <button
                             type="button"
                             onClick={() => setIsOnline(true)}
                             className={`whot-lobby__pill ${isOnline ? 'whot-lobby__pill--active' : ''}`}
                         >
-                            Online (Code)
+                            Online
                         </button>
                     </div>
 
@@ -129,7 +129,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                                         onClick={() => onJoinRoom(roomCode)}
                                         className="whot-lobby__pill whot-lobby__pill--active"
                                     >
-                                        Join
+                                        {connectionStatus === 'connecting' ? '...' : 'Join'}
                                     </button>
                                     <button
                                         type="button"
@@ -170,46 +170,50 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     </div>
                     )}
 
-                    <div className="whot-lobby__field">
-                        <div className="whot-lobby__stepper-row">
-                            <label className="whot-lobby__label">STARTING CARDS</label>
-                            <div className="whot-lobby__stepper">
-                                <button
-                                    type="button"
-                                    onClick={() => setStartingCards(Math.max(3, startingCards - 1))}
-                                    disabled={startingCards <= 3}
-                                    className="whot-lobby__step-btn"
-                                >
-                                    −
-                                </button>
-                                <span className="whot-lobby__step-val">{startingCards}</span>
-                                <button
-                                    type="button"
-                                    onClick={() => setStartingCards(Math.min(maxStartingCards, startingCards + 1))}
-                                    disabled={startingCards >= maxStartingCards}
-                                    className="whot-lobby__step-btn"
-                                >
-                                    +
-                                </button>
+                    {(!isOnline || (connectionStatus === 'connected' && isHost)) && (
+                        <div className="whot-lobby__field">
+                            <div className="whot-lobby__stepper-row">
+                                <label className="whot-lobby__label">STARTING CARDS</label>
+                                <div className="whot-lobby__stepper">
+                                    <button
+                                        type="button"
+                                        onClick={() => setStartingCards(Math.max(3, startingCards - 1))}
+                                        disabled={startingCards <= 3}
+                                        className="whot-lobby__step-btn"
+                                    >
+                                        −
+                                    </button>
+                                    <span className="whot-lobby__step-val">{startingCards}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setStartingCards(Math.min(maxStartingCards, startingCards + 1))}
+                                        disabled={startingCards >= maxStartingCards}
+                                        className="whot-lobby__step-btn"
+                                    >
+                                        +
+                                    </button>
+                                </div>
                             </div>
                         </div>
-                    </div>
+                    )}
 
-                    <div className="whot-lobby__field">
-                        <label className="whot-lobby__label">AI DIFFICULTY</label>
-                        <div className="whot-lobby__pills whot-lobby__pills--4">
-                            {(['easy', 'medium', 'hard', 'extreme'] as const).map(diff => (
-                                <button
-                                    key={diff}
-                                    type="button"
-                                    onClick={() => setAiDifficulty(diff)}
-                                    className={`whot-lobby__pill ${aiDifficulty === diff ? 'whot-lobby__pill--active' : ''}`}
-                                >
-                                    {diff.charAt(0).toUpperCase() + diff.slice(1)}
-                                </button>
-                            ))}
+                    {!isOnline && (
+                        <div className="whot-lobby__field">
+                            <label className="whot-lobby__label">AI DIFFICULTY</label>
+                            <div className="whot-lobby__pills whot-lobby__pills--4">
+                                {(['easy', 'medium', 'hard', 'extreme'] as const).map(diff => (
+                                    <button
+                                        key={diff}
+                                        type="button"
+                                        onClick={() => setAiDifficulty(diff)}
+                                        className={`whot-lobby__pill ${aiDifficulty === diff ? 'whot-lobby__pill--active' : ''}`}
+                                    >
+                                        {diff.charAt(0).toUpperCase() + diff.slice(1)}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
-                    </div>
+                    )}
 
                     <div className="whot-lobby__field">
                         <label className="whot-lobby__label" htmlFor="whot-player-name">YOUR NAME</label>
@@ -224,22 +228,24 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         />
                     </div>
 
-                    <button
-                        type="button"
-                        onClick={() => setShowHouseRules(true)}
-                        className="whot-lobby__rules-btn"
-                    >
-                        <span>HOUSE RULES</span>
-                        <span className="whot-lobby__rules-badge">
-                            {[
-                                houseRules.defendPickTwo ? 'Defend 2' : null,
-                                !houseRules.allowCheckupWith1Or8 ? 'No 1/8 Win' : null,
-                                !houseRules.allowCheckupWith20 ? 'No 20 Win' : null,
-                                houseRules.whotCount !== 5 ? `${houseRules.whotCount}×20` : null,
-                                houseRules.deckCount === 2 ? '2 Decks' : null,
-                            ].filter(Boolean).join(' · ') || 'Standard'}
-                        </span>
-                    </button>
+                    {(!isOnline || (connectionStatus === 'connected' && isHost)) && (
+                        <button
+                            type="button"
+                            onClick={() => setShowHouseRules(true)}
+                            className="whot-lobby__rules-btn"
+                        >
+                            <span>HOUSE RULES</span>
+                            <span className="whot-lobby__rules-badge">
+                                {[
+                                    houseRules.defendPickTwo ? 'Defend 2' : null,
+                                    !houseRules.allowCheckupWith1Or8 ? 'No 1/8 Win' : null,
+                                    !houseRules.allowCheckupWith20 ? 'No 20 Win' : null,
+                                    houseRules.whotCount !== 5 ? `${houseRules.whotCount}×20` : null,
+                                    houseRules.deckCount === 2 ? '2 Decks' : null,
+                                ].filter(Boolean).join(' · ') || 'Standard'}
+                            </span>
+                        </button>
+                    )}
                 </div>
 
                 {/* Bottom (Thumb Zone): Deal Cards */}
@@ -255,7 +261,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                             : !isHost
                                 ? 'WAITING FOR HOST...'
                                 : roomPlayers.length < 2
-                                    ? 'WAITING FOR PLAYERS (2+)'
+                                    ? 'WAITING FOR PLAYERS'
                                     : 'DEAL CARDS'
                         : 'DEAL CARDS'}
                 </motion.button>
