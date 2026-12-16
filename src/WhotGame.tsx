@@ -751,7 +751,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const aiTurnInProgress = useRef(false);
 
     useEffect(() => {
-        if (!gameState || gameState.phase !== 'playing' || isAnimating) return;
+        if (isOnline || !gameState || gameState.phase !== 'playing' || isAnimating) return;
 
         if (gameState.currentPlayerIndex === 0) {
             aiTurnInProgress.current = false;
@@ -774,7 +774,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
             clearTimeout(timer);
             aiTurnInProgress.current = false;
         };
-    }, [gameState, isAnimating, applyStateWithAnimation]);
+    }, [isOnline, gameState, isAnimating, applyStateWithAnimation]);
 
     // ==================== GAME OVER HANDLER ====================
     useEffect(() => {
