@@ -13,6 +13,7 @@ import {
 
 interface Env {
     WHOT_ROOM: DurableObjectNamespace;
+    ASSETS: { fetch: (req: Request) => Promise<Response> };
 }
 
 interface RoomPlayer {
@@ -193,12 +194,12 @@ export default {
     async fetch(request: Request, env: Env): Promise<Response> {
         const url = new URL(request.url);
         const match = url.pathname.match(/^\/room\/(\d{4})$/);
-        if (!match) {
-            return new Response('Use /room/<4-digit-code>', { status: 404 });
+        if (match) {
+            const roomCode = match[1];
+            const id = env.WHOT_ROOM.idFromName(roomCode);
+            const stub = env.WHOT_ROOM.get(id);
+            return stub.fetch(request);
         }
-        const roomCode = match[1];
-        const id = env.WHOT_ROOM.idFromName(roomCode);
-        const stub = env.WHOT_ROOM.get(id);
-        return stub.fetch(request);
+        return env.ASSETS.fetch(request);
     },
 };

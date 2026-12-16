@@ -13,7 +13,9 @@ export type ServerMessage =
 const DEFAULT_WS_BASE =
     typeof window !== 'undefined' && window.location.hostname === 'localhost'
         ? 'ws://localhost:8787'
-        : 'wss://whot-multiplayer.workers.dev';
+        : typeof window !== 'undefined'
+            ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
+            : 'wss://whot.justicefosu9.workers.dev';
 
 export const getWsBaseUrl = (): string => {
     const envUrl = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_WHOT_WS_URL;
