@@ -1,0 +1,204 @@
+import {
+    WhotCard,
+    WhotGameState,
+    WhotShape,
+    HouseRules,
+    DEFAULT_HOUSE_RULES,
+} from '../src/services/whotTypes';
+import {
+    initializeGame,
+    playCombo,
+    playerDrawCards,
+} from '../src/services/whotEngine';
+
+interface Env {
+    WHOT_ROOM: DurableObjectNamespace;
+}
+
+interface RoomPlayer {
+    id: string;
+    name: string;
+    seatIndex: number;
+}
+
+type ClientMessage =
+    | { type: 'JOIN'; playerId: string; name: string }
+    | { type: 'START'; houseRules: HouseRules; startingCards: number }
+    | { type: 'PLAY_COMBO'; cards: WhotCard[]; calledShape?: WhotShape }
+    | { type: 'DRAW' }
+    | { type: 'PLAY_AGAIN' };
+
+export class WhotRoom {
+    private state: DurableObjectState;
+    private sessions: Map<WebSocket, { playerId: string }> = new Map();
+    private players: RoomPlayer[] = [];
+    private gameState: WhotGameState | null = null;
+    private houseRules: HouseRules = DEFAULT_HOUSE_RULES;
+    private startingCards: number = 5;
+
+    constructor(state: DurableObjectState) {
+        this.state = state;
+    }
+
+    async fetch(request: Request): Promise<Response> {
+        if (request.headers.get('Upgrade') !== 'websocket') {
+            return new Response('Expected WebSocket', { status: 426 });
+        }
+
+        const pair = new WebSocketPair();
+        const [client, server] = Object.values(pair);
+        server.accept();
+
+        const tempId = crypto.randomUUID();
+        this.sessions.set(server, { playerId: tempId });
+
+        server.addEventListener('message', (event) => {
+            try {
+                const msg = JSON.parse(String(event.data)) as ClientMessage;
+                this.handleMessage(server, msg);
+            } catch {
+                // Ignore malformed messages
+            }
+        });
+
+        server.addEventListener('close', () => {
+            const session = this.sessions.get(server);
+            this.sessions.delete(server);
+            if (session && !this.gameState) {
+                this.players = this.players
+                    .filter(p => p.id !== session.playerId)
+                    .map((p, idx) => ({ ...p, seatIndex: idx }));
+                this.broadcastRoomState();
+            }
+        });
+
+        return new Response(null, { status: 101, webSocket: client });
+    }
+
+    private handleMessage(ws: WebSocket, msg: ClientMessage) {
+        const session = this.sessions.get(ws);
+        if (!session) return;
+
+        if (msg.type === 'JOIN') {
+            session.playerId = msg.playerId;
+            const existing = this.players.find(p => p.id === msg.playerId);
+            if (!existing && this.players.length < 4 && !this.gameState) {
+                this.players.push({
+                    id: msg.playerId,
+                    name: msg.name.trim() || `Player ${this.players.length + 1}`,
+                    seatIndex: this.players.length,
+                });
+            }
+            this.broadcastRoomState();
+            if (this.gameState) {
+                this.sendGameStateTo(ws, session.playerId);
+            }
+            return;
+        }
+
+        if (msg.type === 'START') {
+            if (this.players.length < 2) return;
+            if (this.players[0]?.id !== session.playerId) return; // Host only
+            this.houseRules = msg.houseRules;
+            this.startingCards = msg.startingCards;
+            this.startNewMatch();
+            return;
+        }
+
+        if (msg.type === 'PLAY_AGAIN') {
+            if (!this.gameState || this.players[0]?.id !== session.playerId) return;
+            this.startNewMatch();
+            return;
+        }
+
+        if (!this.gameState || this.gameState.phase === 'game-over') return;
+        const player = this.players.find(p => p.id === session.playerId);
+        if (!player || this.gameState.currentPlayerIndex !== player.seatIndex) return;
+
+        if (msg.type === 'PLAY_COMBO') {
+            this.gameState = playCombo(this.gameState, player.seatIndex, msg.cards, msg.calledShape);
+            this.broadcastGameState();
+        } else if (msg.type === 'DRAW') {
+            const count = this.gameState.pendingPicks > 0 ? this.gameState.pendingPicks : 1;
+            this.gameState = playerDrawCards(this.gameState, player.seatIndex, count);
+            this.broadcastGameState();
+        }
+    }
+
+    private startNewMatch() {
+        const names = this.players.map(p => p.name);
+        const raw = initializeGame(
+            this.players.length,
+            names[0],
+            undefined,
+            undefined,
+            this.houseRules,
+            names.slice(1),
+            this.startingCards
+        );
+        // All players are human in online mode
+        raw.players = raw.players.map((p, idx) => ({
+            ...p,
+            name: names[idx] ?? p.name,
+            isAI: false,
+            isHuman: true,
+        }));
+        this.gameState = raw;
+        this.broadcastGameState();
+    }
+
+    private broadcastRoomState() {
+        const payload = JSON.stringify({
+            type: 'ROOM_STATE',
+            players: this.players,
+            hostId: this.players[0]?.id ?? null,
+        });
+        for (const ws of this.sessions.keys()) {
+            try { ws.send(payload); } catch { /* ignore */ }
+        }
+    }
+
+    private sanitizeStateFor(playerId: string): WhotGameState | null {
+        if (!this.gameState) return null;
+        const mySeat = this.players.find(p => p.id === playerId)?.seatIndex ?? -1;
+        return {
+            ...this.gameState,
+            players: this.gameState.players.map((p, idx) => ({
+                ...p,
+                isHuman: idx === mySeat,
+                hand: idx === mySeat
+                    ? p.hand
+                    : p.hand.map((_, cIdx) => ({ id: `hidden-${idx}-${cIdx}`, shape: 'whot', value: 0 })),
+            })),
+        };
+    }
+
+    private sendGameStateTo(ws: WebSocket, playerId: string) {
+        const sanitized = this.sanitizeStateFor(playerId);
+        if (!sanitized) return;
+        const mySeat = this.players.find(p => p.id === playerId)?.seatIndex ?? 0;
+        try {
+            ws.send(JSON.stringify({ type: 'GAME_STATE', state: sanitized, mySeat }));
+        } catch { /* ignore */ }
+    }
+
+    private broadcastGameState() {
+        for (const [ws, session] of this.sessions.entries()) {
+            this.sendGameStateTo(ws, session.playerId);
+        }
+    }
+}
+
+export default {
+    async fetch(request: Request, env: Env): Promise<Response> {
+        const url = new URL(request.url);
+        const match = url.pathname.match(/^\/room\/(\d{4})$/);
+        if (!match) {
+            return new Response('Use /room/<4-digit-code>', { status: 404 });
+        }
+        const roomCode = match[1];
+        const id = env.WHOT_ROOM.idFromName(roomCode);
+        const stub = env.WHOT_ROOM.get(id);
+        return stub.fetch(request);
+    },
+};

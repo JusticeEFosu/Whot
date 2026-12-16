@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { HouseRules, AIDifficulty } from '../services/whotTypes';
+import { RoomPlayerInfo } from '../services/whotMultiplayer';
 
 interface LobbyScreenProps {
     playerCount: number;
@@ -17,6 +18,16 @@ interface LobbyScreenProps {
     showHouseRules: boolean;
     setShowHouseRules: React.Dispatch<React.SetStateAction<boolean>>;
     onStartGame: () => void;
+    isOnline: boolean;
+    setIsOnline: (online: boolean) => void;
+    roomCode: string;
+    setRoomCode: (code: string) => void;
+    roomPlayers: RoomPlayerInfo[];
+    isHost: boolean;
+    connectionStatus: 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
+    onCreateRoom: () => void;
+    onJoinRoom: (code: string) => void;
+    onLeaveRoom: () => void;
 }
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
@@ -34,6 +45,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     showHouseRules,
     setShowHouseRules,
     onStartGame,
+    isOnline,
+    setIsOnline,
+    roomCode,
+    setRoomCode,
+    roomPlayers,
+    isHost,
+    connectionStatus,
+    onCreateRoom,
+    onJoinRoom,
+    onLeaveRoom,
 }) => {
     return (
         <div className="whot-lobby">

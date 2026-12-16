@@ -21,6 +21,25 @@ import {
     canCheckupWithCard,
     executeAITurn,
 } from './services/whotLogic';
+import { WhotMultiplayerClient, RoomPlayerInfo } from './services/whotMultiplayer';
+
+const rotateStateForSeat = (state: WhotGameState, mySeat: number): WhotGameState => {
+    const n = state.players.length;
+    if (mySeat <= 0 || n === 0) return state;
+    const rotateIdx = (idx: number) => (idx - mySeat + n) % n;
+    const rotatedPlayers = Array.from({ length: n }, (_, i) => state.players[(mySeat + i) % n]);
+    return {
+        ...state,
+        players: rotatedPlayers,
+        currentPlayerIndex: rotateIdx(state.currentPlayerIndex),
+        winner: state.winner ? rotatedPlayers.find(p => p.id === state.winner!.id) ?? state.winner : null,
+        lastAnimationEvents: state.lastAnimationEvents.map(ev => ({
+            ...ev,
+            fromPlayerIndex: ev.fromPlayerIndex >= 0 ? rotateIdx(ev.fromPlayerIndex) : ev.fromPlayerIndex,
+            toPlayerIndex: ev.toPlayerIndex !== undefined && ev.toPlayerIndex >= 0 ? rotateIdx(ev.toPlayerIndex) : ev.toPlayerIndex,
+        })),
+    };
+};
 
 interface WhotGameProps {
     onWin?: (amount: number) => void;
@@ -296,6 +315,14 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const [lastWinnerIndex, setLastWinnerIndex] = useState<number | null>(null);
     const [sessionAINames, setSessionAINames] = useState<string[]>(() => pickSessionAINames());
 
+    // Online multiplayer state
+    const [isOnline, setIsOnline] = useState(false);
+    const [roomCode, setRoomCode] = useState('');
+    const [roomPlayers, setRoomPlayers] = useState<RoomPlayerInfo[]>([]);
+    const [hostId, setHostId] = useState<string | null>(null);
+    const [connectionStatus, setConnectionStatus] = useState<'idle' | 'connecting' | 'connected' | 'closed' | 'error'>('idle');
+    const mpClientRef = useRef<WhotMultiplayerClient | null>(null);
+
     // Game state
     const [gameState, setGameState] = useState<WhotGameState | null>(null);
     const [comboQueue, setComboQueue] = useState<WhotCard[]>([]);
@@ -423,8 +450,56 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         }, maxDelay + 900);
     }, []);
 
+    const connectToRoom = useCallback((code: string) => {
+        if (!mpClientRef.current) {
+            mpClientRef.current = new WhotMultiplayerClient();
+        }
+        setRoomCode(code);
+        mpClientRef.current.connect(
+            code,
+            playerName.trim() || 'You',
+            (msg) => {
+                if (msg.type === 'ROOM_STATE') {
+                    setRoomPlayers(msg.players);
+                    setHostId(msg.hostId);
+                } else if (msg.type === 'GAME_STATE') {
+                    hasHandledEnd.current = false;
+                    setComboQueue([]);
+                    setShowShapePicker(false);
+                    const rotated = rotateStateForSeat(msg.state, msg.mySeat);
+                    applyStateWithAnimation(rotated);
+                }
+            },
+            (status) => setConnectionStatus(status)
+        );
+    }, [playerName, applyStateWithAnimation]);
+
+    const handleCreateRoom = useCallback(() => {
+        const code = String(Math.floor(1000 + Math.random() * 9000));
+        connectToRoom(code);
+    }, [connectToRoom]);
+
+    const handleJoinRoom = useCallback((code: string) => {
+        if (code.length === 4) connectToRoom(code);
+    }, [connectToRoom]);
+
+    const handleLeaveRoom = useCallback(() => {
+        mpClientRef.current?.disconnect();
+        setRoomPlayers([]);
+        setHostId(null);
+        setConnectionStatus('idle');
+    }, []);
+
     // ==================== GAME ACTIONS ====================
     const startGame = useCallback(() => {
+        if (isOnline && mpClientRef.current) {
+            if (gameState && gameState.phase === 'game-over') {
+                mpClientRef.current.playAgain();
+            } else {
+                mpClientRef.current.startGame(houseRules, clampedStartingCards);
+            }
+            return;
+        }
         hasHandledEnd.current = false;
         const isNewSession = !gameState || gameState.phase === 'setup';
         const activeAINames = isNewSession ? pickSessionAINames() : sessionAINames;
@@ -514,6 +589,10 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                     setShowShapePicker(true);
                     return;
                 }
+                if (isOnline && mpClientRef.current) {
+                    mpClientRef.current.playCombo([card]);
+                    return;
+                }
                 const rawNext = playCombo(gameState, 0, [card]);
                 applyStateWithAnimation(rawNext);
                 return;
@@ -521,7 +600,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         }
 
         setComboQueue(prev => [...prev, card]);
-    }, [gameState, comboQueue, isProcessing, isAnimating, applyStateWithAnimation]);
+    }, [gameState, comboQueue, isProcessing, isAnimating, isOnline, applyStateWithAnimation]);
 
     const handleClearCombo = useCallback(() => {
         setComboQueue([]);
@@ -578,6 +657,11 @@ const WhotGame: React.FC<WhotGameProps> = () => {
             return;
         }
 
+        if (isOnline && mpClientRef.current) {
+            mpClientRef.current.playCombo(comboQueue);
+            setComboQueue([]);
+            return;
+        }
         const rawNext = playCombo(gameState, 0, comboQueue);
         const cardsLabel = comboQueue.map(c => `${c.shape} ${c.value}`).join(' -> ');
         const newState = appendHumanLog(gameState, rawNext, 'play', cardsLabel);
@@ -588,6 +672,12 @@ const WhotGame: React.FC<WhotGameProps> = () => {
 
     const handleShapeSelect = useCallback((shape: WhotShape) => {
         if (!gameState || comboQueue.length === 0) return;
+        if (isOnline && mpClientRef.current) {
+            mpClientRef.current.playCombo(comboQueue, shape);
+            setShowShapePicker(false);
+            setComboQueue([]);
+            return;
+        }
         const rawNext = playCombo(gameState, 0, comboQueue, shape);
         const cardsLabel = `${comboQueue.map(c => `${c.shape} ${c.value}`).join(' -> ')} (called ${shape})`;
         const newState = appendHumanLog(gameState, rawNext, 'play', cardsLabel);
@@ -600,6 +690,10 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         if (!gameState || isProcessing || isAnimating) return;
         if (gameState.currentPlayerIndex !== 0) return;
 
+        if (isOnline && mpClientRef.current) {
+            mpClientRef.current.draw();
+            return;
+        }
         const drawCount = gameState.pendingPicks > 0 ? gameState.pendingPicks : 1;
         const topCard = gameState.discardPile[gameState.discardPile.length - 1];
         const hadLegalPlays = getNextPlayableInCombo(
@@ -765,6 +859,16 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                 showHouseRules={showHouseRules}
                 setShowHouseRules={setShowHouseRules}
                 onStartGame={startGame}
+                isOnline={isOnline}
+                setIsOnline={setIsOnline}
+                roomCode={roomCode}
+                setRoomCode={setRoomCode}
+                roomPlayers={roomPlayers}
+                isHost={Boolean(mpClientRef.current && hostId === mpClientRef.current.playerId)}
+                connectionStatus={connectionStatus}
+                onCreateRoom={handleCreateRoom}
+                onJoinRoom={handleJoinRoom}
+                onLeaveRoom={handleLeaveRoom}
             />
         );
     }
