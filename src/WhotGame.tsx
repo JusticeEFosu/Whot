@@ -994,7 +994,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                             wins={sessionScores[player.id] || 0}
                             isActive={gameState.currentPlayerIndex === player.id}
                             seatClass={getSeatClass(idx, aiPlayers.length)}
-                            refCallback={(el) => { playerRefs.current[player.id] = el; }}
+                            refCallback={(el) => { playerRefs.current[idx + 1] = el; }}
                         />
                     ))}
                 </div>
