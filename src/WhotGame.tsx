@@ -497,7 +497,18 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                     setComboQueue([]);
                     setShowShapePicker(false);
                     const rotated = rotateStateForSeat(msg.state, msg.mySeat);
-                    applyStateWithAnimation(rotated);
+                    const isNewDeal = rotated.lastAnimationEvents?.some(e => e.type === 'reshuffle');
+                    if (isNewDeal) {
+                        setGameState({
+                            ...rotated,
+                            players: rotated.players.map(p => ({ ...p, hand: [] })),
+                            phase: 'playing',
+                            message: 'Shuffling & dealing...',
+                        });
+                        window.setTimeout(() => applyStateWithAnimation(rotated), 50);
+                    } else {
+                        applyStateWithAnimation(rotated);
+                    }
                 }
             },
             (status) => setConnectionStatus(status)
@@ -557,6 +568,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         setGameState({
             ...newGame,
             players: newGame.players.map(p => ({ ...p, hand: [] })),
+            phase: 'playing',
             message: 'Shuffling & dealing...',
         });
         setTimeout(() => {
