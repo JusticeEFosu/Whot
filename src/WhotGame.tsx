@@ -350,12 +350,22 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const [screenShake, setScreenShake] = useState<'none' | 'light' | 'heavy'>('none');
 
     const phase = gameState?.phase || 'setup';
+    const animTimersRef = useRef<number[]>([]);
+
+    const clearAnimTimers = useCallback(() => {
+        animTimersRef.current.forEach(id => window.clearTimeout(id));
+        animTimersRef.current = [];
+    }, []);
 
     // ==================== ANIMATION ORCHESTRATOR ====================
     const applyStateWithAnimation = useCallback((newState: WhotGameState) => {
+        clearAnimTimers();
+        setFlyingEvents([]);
+
         const events = newState.lastAnimationEvents || [];
         if (events.length === 0) {
             setGameState(newState);
+            setIsAnimating(false);
             return;
         }
 
@@ -368,7 +378,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         // Check if a reshuffle is happening
         if (events.some(e => e.type === 'reshuffle')) {
             setIsDeckShuffling(true);
-            setTimeout(() => setIsDeckShuffling(false), 1200);
+            animTimersRef.current.push(window.setTimeout(() => setIsDeckShuffling(false), 1200));
         }
 
         const playEvents = events.filter(e => e.type === 'play-card');
@@ -376,20 +386,20 @@ const WhotGame: React.FC<WhotGameProps> = () => {
 
         events.forEach((event) => {
             const delay = event.delay || 0;
-            setTimeout(() => {
+            animTimersRef.current.push(window.setTimeout(() => {
                 setFlyingEvents(prev => [...prev, event]);
-            }, delay);
+            }, delay));
 
             // Update visible discard pile card-by-card as each played card lands
             if (event.type === 'play-card' && event.card) {
                 const landedCard = event.card;
                 const playIdx = playEvents.indexOf(event);
-                setTimeout(() => {
+                animTimersRef.current.push(window.setTimeout(() => {
                     setAnimatedTopCard(landedCard);
                     if (playEvents.length > 1) {
                         setComboStepCount(playIdx + 1);
                     }
-                }, delay + 780);
+                }, delay + 780));
             }
         });
 
@@ -440,15 +450,15 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         }
 
         // After all animations + flight time, apply the real state
-        setTimeout(() => {
+        animTimersRef.current.push(window.setTimeout(() => {
             setFlyingEvents([]);
             setAnimatedTopCard(null);
             setComboStepCount(0);
             setGameState(newState);
             setPendingState(null);
             setIsAnimating(false);
-        }, maxDelay + 900);
-    }, []);
+        }, maxDelay + 900));
+    }, [clearAnimTimers]);
 
     const connectToRoom = useCallback((code: string) => {
         if (!mpClientRef.current) {
