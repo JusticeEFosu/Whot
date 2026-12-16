@@ -1,10 +1,12 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { HouseRules } from '../services/whotTypes';
+import { HouseRules, AIDifficulty } from '../services/whotTypes';
 
 interface LobbyScreenProps {
     playerCount: number;
     setPlayerCount: (count: number) => void;
+    aiDifficulty: AIDifficulty;
+    setAiDifficulty: (diff: AIDifficulty) => void;
     startingCards: number;
     setStartingCards: (cards: number) => void;
     maxStartingCards: number;
@@ -20,6 +22,8 @@ interface LobbyScreenProps {
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     playerCount,
     setPlayerCount,
+    aiDifficulty,
+    setAiDifficulty,
     startingCards,
     setStartingCards,
     maxStartingCards,
@@ -94,6 +98,22 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                                     +
                                 </button>
                             </div>
+                        </div>
+                    </div>
+
+                    <div className="whot-lobby__field">
+                        <label className="whot-lobby__label">AI DIFFICULTY</label>
+                        <div className="whot-lobby__pills whot-lobby__pills--4">
+                            {(['easy', 'medium', 'hard', 'extreme'] as const).map(diff => (
+                                <button
+                                    key={diff}
+                                    type="button"
+                                    onClick={() => setAiDifficulty(diff)}
+                                    className={`whot-lobby__pill ${aiDifficulty === diff ? 'whot-lobby__pill--active' : ''}`}
+                                >
+                                    {diff.charAt(0).toUpperCase() + diff.slice(1)}
+                                </button>
+                            ))}
                         </div>
                     </div>
 

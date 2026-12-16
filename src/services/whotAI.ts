@@ -7,7 +7,83 @@ import {
     AIScoreBreakdown,
     HouseRules,
     DEFAULT_HOUSE_RULES,
+    AIDifficulty,
 } from './whotTypes';
+
+export interface AIProfile {
+    maxCandidates: number;
+    comboSkill: number;
+    tieWindow: number;
+    tieWindowDanger: number;
+    mistakeChance: number;
+    instantWinChance: number;
+    weights: {
+        shed: number;
+        specials: number;
+        checkmate: number;
+        insurance: number;
+        synergy: number;
+    };
+    voluntaryDraw: boolean;
+    shapeMode: 'random' | 'mostHeld' | 'tracked';
+    useTracker: boolean;
+    safetyGuards: boolean;
+}
+
+export const AI_PROFILES: Record<AIDifficulty, AIProfile> = {
+    easy: {
+        maxCandidates: 40,
+        comboSkill: 0.6,
+        tieWindow: 25,
+        tieWindowDanger: 25,
+        mistakeChance: 0.25,
+        instantWinChance: 0.7,
+        weights: { shed: 1.0, specials: 0.3, checkmate: 0, insurance: 0, synergy: 0 },
+        voluntaryDraw: false,
+        shapeMode: 'random',
+        useTracker: false,
+        safetyGuards: false,
+    },
+    medium: {
+        maxCandidates: 250,
+        comboSkill: 1,
+        tieWindow: 12,
+        tieWindowDanger: 5,
+        mistakeChance: 0.05,
+        instantWinChance: 1,
+        weights: { shed: 1, specials: 1, checkmate: 0, insurance: 1, synergy: 1 },
+        voluntaryDraw: false,
+        shapeMode: 'mostHeld',
+        useTracker: false,
+        safetyGuards: true,
+    },
+    hard: {
+        maxCandidates: 250,
+        comboSkill: 1,
+        tieWindow: 8,
+        tieWindowDanger: 3,
+        mistakeChance: 0,
+        instantWinChance: 1,
+        weights: { shed: 1, specials: 1, checkmate: 1, insurance: 1, synergy: 1 },
+        voluntaryDraw: true,
+        shapeMode: 'mostHeld',
+        useTracker: false,
+        safetyGuards: true,
+    },
+    extreme: {
+        maxCandidates: 250,
+        comboSkill: 1,
+        tieWindow: 3,
+        tieWindowDanger: 1,
+        mistakeChance: 0,
+        instantWinChance: 1,
+        weights: { shed: 1, specials: 1, checkmate: 1, insurance: 1, synergy: 1 },
+        voluntaryDraw: true,
+        shapeMode: 'tracked',
+        useTracker: true,
+        safetyGuards: true,
+    },
+};
 import {
     getNextPlayableInCombo,
     isComboReadyToPlay,
@@ -19,6 +95,7 @@ import {
     canPlayCard,
     chooseBestShape,
 } from './whotEngine';
+import { CardTracker } from './cardTracker';
 
 
 /**
@@ -142,7 +219,9 @@ const scoreComboDetailed = (
     hand: WhotCard[],
     state: WhotGameState,
     playerIndex: number,
-    hasNonWhotPlay: boolean
+    hasNonWhotPlay: boolean,
+    profile: AIProfile = AI_PROFILES.hard,
+    tracker?: CardTracker
 ): { total: number; breakdown: AIScoreBreakdown; isPriorityBlockOrDefense: boolean; reason: string } => {
     const remainingHand = hand.filter(c => !combo.some(played => played.id === c.id));
 
@@ -246,8 +325,56 @@ const scoreComboDetailed = (
         shape += sameShapeRemaining * 2;
     }
 
-    const total = shedding + special + checkmate + insurance + shape;
-    const breakdown: AIScoreBreakdown = { shedding, special, checkmate, insurance, shape, total };
+    // Extreme tracker hooks: proper card-counting probabilities from unseen pool
+    if (tracker) {
+        const unseen = tracker.getUnseenPool(hand);
+        const unseenLen = Math.max(1, unseen.length);
+
+        if (lastCard.value === 2 && state.houseRules.defendPickTwo) {
+            const twoCount = unseen.filter(c => c.value === 2).length;
+            const noTwoProb = Math.pow(1 - twoCount / unseenLen, Math.min(nextLen, unseenLen));
+            special += Math.round(noTwoProb * 24);
+        }
+        if (lastCard.value === 5) {
+            const fiveCount = unseen.filter(c => c.value === 5).length;
+            const noFiveProb = Math.pow(1 - fiveCount / unseenLen, Math.min(nextLen, unseenLen));
+            special += Math.round(noFiveProb * 26);
+        }
+
+        // Guaranteed-dead shape: if next player already drew on this shape, leaving it forces another draw
+        const outShape = lastCard.shape === 'whot' ? projectedShape : lastCard.shape;
+        if (outShape && outShape !== 'whot' && tracker.doesPlayerLackShape(nextIdx, outShape)) {
+            special += 22;
+        }
+
+        // Endgame win-odds penalty: avoid leaving a high-probability matching shape/value when next player has <= 2 cards
+        if (nextLen <= 2 && outShape && outShape !== 'whot') {
+            const matchCount = unseen.filter(c =>
+                c.shape === outShape ||
+                c.value === lastCard.value ||
+                (c.value === 20 && state.houseRules.allowCheckupWith20)
+            ).length;
+            const winProb = 1 - Math.pow(1 - matchCount / unseenLen, Math.min(nextLen, unseenLen));
+            special -= Math.round(winProb * 28);
+        }
+    }
+
+    const w = profile.weights;
+    const wShed = shedding * w.shed;
+    const wSpecial = special * w.specials;
+    const wCheckmate = checkmate * w.checkmate;
+    const wInsurance = insurance * w.insurance;
+    const wShape = shape * w.synergy;
+
+    const total = wShed + wSpecial + wCheckmate + wInsurance + wShape;
+    const breakdown: AIScoreBreakdown = {
+        shedding: wShed,
+        special: wSpecial,
+        checkmate: wCheckmate,
+        insurance: wInsurance,
+        shape: wShape,
+        total,
+    };
 
     // Component-driven reason label
     let reason = 'Best shedding / shape play';
@@ -276,7 +403,8 @@ const scoreComboDetailed = (
  */
 export const getAIMove = (
     state: WhotGameState,
-    playerIndex: number
+    playerIndex: number,
+    profileOverride?: AIProfile
 ): {
     action: 'play' | 'draw';
     cards?: WhotCard[];
@@ -286,31 +414,42 @@ export const getAIMove = (
     candidates?: { combo: string; score: number; breakdown: string; components?: AIScoreBreakdown }[];
     selectionInfo?: { bestScore: number; windowCount: number; wasRandom: boolean; hitComboCap: boolean };
 } => {
+    const profile = profileOverride ?? AI_PROFILES[state.aiDifficulty ?? 'medium'];
     const player = state.players[playerIndex];
     const topCard = state.discardPile[state.discardPile.length - 1];
 
-    const { combos: validCombos, hitCap } = generateValidCombos(
+    const { combos: rawCombos, hitCap } = generateValidCombos(
         player.hand,
         topCard,
         state.calledShape,
         state.pendingPicks,
         state.pendingPickType,
         state.players.length,
-        state.houseRules
+        state.houseRules,
+        profile.maxCandidates
     );
 
-    if (validCombos.length === 0) {
+    if (rawCombos.length === 0) {
         const reason = state.pendingPicks > 0
             ? `No defense for Pick ${state.pendingPicks}`
             : 'No playable cards';
         return { action: 'draw', reason };
     }
 
+    // comboSkill: probability of considering multi-card combos when available
+    let validCombos = rawCombos;
+    if (profile.comboSkill < 1 && Math.random() > profile.comboSkill) {
+        const singles = rawCombos.filter(c => c.length === 1);
+        if (singles.length > 0) {
+            validCombos = singles;
+        }
+    }
+
     const hasNonWhotPlay = validCombos.some(c => c[0].shape !== 'whot');
     const anyOpponentLow = state.players.some((p, i) => i !== playerIndex && p.hand.length <= 2);
 
     // Intentional draw when every legal play is a Whot, hand > 4, and no opponent is <= 2 cards
-    if (!hasNonWhotPlay && player.hand.length > 4 && !anyOpponentLow && state.pendingPicks === 0) {
+    if (profile.voluntaryDraw && !hasNonWhotPlay && player.hand.length > 4 && !anyOpponentLow && state.pendingPicks === 0) {
         return {
             action: 'draw',
             reason: 'Saved Whot (20) — drew intentionally',
@@ -322,8 +461,10 @@ export const getAIMove = (
         };
     }
 
+    const tracker = profile.useTracker ? CardTracker.fromPublicState(state, playerIndex) : undefined;
+
     const scored = validCombos.map(combo => {
-        const res = scoreComboDetailed(combo, player.hand, state, playerIndex, hasNonWhotPlay);
+        const res = scoreComboDetailed(combo, player.hand, state, playerIndex, hasNonWhotPlay, profile, tracker);
         return { combo, ...res };
     });
 
@@ -331,33 +472,49 @@ export const getAIMove = (
     const best = scored[0];
     const bestScore = best.total;
     const bestUsesWhot = best.combo.some(c => c.shape === 'whot');
-    const windowSize = anyOpponentLow ? 3 : 8;
+    const windowSize = anyOpponentLow ? profile.tieWindowDanger : profile.tieWindow;
 
     let chosen = best;
     let windowCount = 1;
     let wasRandom = false;
 
-    if (bestScore < 90000) {
-        const topCandidates = scored.filter(s => {
-            if (bestScore - s.total > windowSize) return false;
-            // Never randomize between a priority block/defense and a plain play
-            if (best.isPriorityBlockOrDefense && !s.isPriorityBlockOrDefense) return false;
-            // Never let a Whot-spending combo win the random window unless the top move itself uses a Whot
-            if (!bestUsesWhot && s.combo.some(c => c.shape === 'whot')) return false;
-            return true;
-        });
-        windowCount = topCandidates.length;
-        if (windowCount > 1) {
-            chosen = topCandidates[Math.floor(Math.random() * windowCount)];
+    const isInstantWin = bestScore >= 90000;
+    const takeInstantWin = isInstantWin && (profile.instantWinChance >= 1 || Math.random() < profile.instantWinChance);
+
+    if (!takeInstantWin) {
+        if (profile.mistakeChance > 0 && scored.length > 1 && Math.random() < profile.mistakeChance) {
+            chosen = scored[Math.floor(Math.random() * scored.length)];
             wasRandom = true;
+        } else {
+            const topCandidates = scored.filter(s => {
+                if (bestScore - s.total > windowSize) return false;
+                if (profile.safetyGuards) {
+                    if (best.isPriorityBlockOrDefense && !s.isPriorityBlockOrDefense) return false;
+                    if (!bestUsesWhot && s.combo.some(c => c.shape === 'whot')) return false;
+                }
+                return true;
+            });
+            windowCount = topCandidates.length;
+            if (windowCount > 1) {
+                chosen = topCandidates[Math.floor(Math.random() * windowCount)];
+                wasRandom = true;
+            }
         }
     }
 
     const lastCard = chosen.combo[chosen.combo.length - 1];
     let shape: WhotShape | undefined;
     if (lastCard.shape === 'whot') {
-        const remaining = player.hand.filter(c => !chosen.combo.some(played => played.id === c.id));
-        shape = chooseBestShape(remaining);
+        if (profile.shapeMode === 'random') {
+            const shapes: WhotShape[] = ['circle', 'triangle', 'cross', 'square', 'star'];
+            shape = shapes[Math.floor(Math.random() * shapes.length)];
+        } else {
+            const remaining = player.hand.filter(c => !chosen.combo.some(played => played.id === c.id));
+            const fallback = chooseBestShape(remaining);
+            shape = profile.shapeMode === 'tracked' && tracker
+                ? tracker.chooseTrackedShape(remaining, playerIndex, fallback)
+                : fallback;
+        }
     }
 
     const candidates = scored.slice(0, 8).map(s => ({

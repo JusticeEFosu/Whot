@@ -2150,3 +2150,7 @@
     font-weight: 900;
     color: #6b0f1a;
 }
+
+.whot-lobby__pills--4 {
+    grid-template-columns: repeat(4, 1fr);
+}

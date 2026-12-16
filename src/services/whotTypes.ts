@@ -30,6 +30,8 @@ export interface AnimationEvent {
 
 export type PendingPickType = 'NONE' | 'PICK_TWO' | 'PICK_THREE';
 
+export type AIDifficulty = 'easy' | 'medium' | 'hard' | 'extreme';
+
 export interface HouseRules {
     defendPickTwo: boolean;       // Allow defending/counter-attacking Pick 2 with a 2 (1-for-1)
     allowCheckupWith1Or8: boolean; // Allow winning the game on a 1 (Hold On) or 8 (Suspension)
@@ -102,6 +104,7 @@ export interface WhotGameState {
     aiLogs: AIDecisionLogEntry[]; // AI & match decision history for post-match review
     seed: number; // RNG seed for reproducible matches
     houseRules: HouseRules; // Active house rules for this match
+    aiDifficulty?: AIDifficulty; // AI difficulty level (defaults to 'medium')
 }
 
 export type WhotActionType =

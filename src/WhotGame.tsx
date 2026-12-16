@@ -10,6 +10,7 @@ import {
     SHAPE_SYMBOLS,
     HouseRules,
     DEFAULT_HOUSE_RULES,
+    AIDifficulty,
 } from './services/whotTypes';
 import {
     initializeGame,
@@ -286,6 +287,7 @@ const pickSessionAINames = (): string[] => {
 const WhotGame: React.FC<WhotGameProps> = () => {
     // Setup & session state
     const [playerCount, setPlayerCount] = useState(2);
+    const [aiDifficulty, setAiDifficulty] = useState<AIDifficulty>('medium');
     const [startingCards, setStartingCards] = useState(7);
     const [playerName, setPlayerName] = useState('You');
     const [houseRules, setHouseRules] = useState<HouseRules>(DEFAULT_HOUSE_RULES);
@@ -432,7 +434,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         const startingPlayerIndex = lastWinnerIndex !== null
             ? (lastWinnerIndex + 1) % playerCount
             : undefined;
-        const newGame = initializeGame(
+        const rawGame = initializeGame(
             playerCount,
             playerName.trim() || 'You',
             startingPlayerIndex,
@@ -441,6 +443,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
             activeAINames,
             clampedStartingCards
         );
+        const newGame: WhotGameState = { ...rawGame, aiDifficulty };
         setComboQueue([]);
         setShowShapePicker(false);
         setAnimatedTopCard(null);
@@ -453,7 +456,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         setTimeout(() => {
             applyStateWithAnimation(newGame);
         }, 50);
-    }, [gameState, sessionAINames, playerCount, playerName, houseRules, lastWinnerIndex, applyStateWithAnimation]);
+    }, [gameState, sessionAINames, playerCount, aiDifficulty, playerName, houseRules, lastWinnerIndex, applyStateWithAnimation]);
 
     const handleExitToLobby = useCallback(() => {
         setGameState(null);
@@ -750,6 +753,8 @@ const WhotGame: React.FC<WhotGameProps> = () => {
             <LobbyScreen
                 playerCount={playerCount}
                 setPlayerCount={setPlayerCount}
+                aiDifficulty={aiDifficulty}
+                setAiDifficulty={setAiDifficulty}
                 startingCards={clampedStartingCards}
                 setStartingCards={setStartingCards}
                 maxStartingCards={maxStartingCards}
