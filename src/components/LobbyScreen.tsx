@@ -78,7 +78,79 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         <span>{houseRules.deckCount === 2 ? '108 CARDS' : '54 CARDS'}</span>
                     </div>
 
-                    <div className="whot-lobby__field">
+                    <div className="whot-lobby__pills whot-lobby__pills--2">
+                        <button
+                            type="button"
+                            onClick={() => { setIsOnline(false); onLeaveRoom(); }}
+                            className={`whot-lobby__pill ${!isOnline ? 'whot-lobby__pill--active' : ''}`}
+                        >
+                            Solo (AI)
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setIsOnline(true)}
+                            className={`whot-lobby__pill ${isOnline ? 'whot-lobby__pill--active' : ''}`}
+                        >
+                            Online (Code)
+                        </button>
+                    </div>
+
+                    {isOnline && (
+                        connectionStatus === 'connected' ? (
+                            <div className="whot-lobby__room-box">
+                                <div className="whot-lobby__room-top">
+                                    <span className="whot-lobby__label">ROOM CODE: <strong style={{ color: '#6b0f1a', fontSize: 16 }}>{roomCode}</strong></span>
+                                    <button type="button" onClick={onLeaveRoom} className="whot-lobby__leave-btn">Leave</button>
+                                </div>
+                                <div className="whot-lobby__room-players">
+                                    {roomPlayers.map((p, idx) => (
+                                        <span key={p.id} className="whot-lobby__room-chip">
+                                            {p.name}{idx === 0 ? ' (Host)' : ''}
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="whot-lobby__field">
+                                <label className="whot-lobby__label">4-DIGIT ROOM CODE</label>
+                                <div className="whot-lobby__room-join">
+                                    <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        maxLength={4}
+                                        value={roomCode}
+                                        onChange={e => setRoomCode(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                                        placeholder="4821"
+                                        className="whot-lobby__input"
+                                    />
+                                    <button
+                                        type="button"
+                                        disabled={roomCode.length !== 4 || connectionStatus === 'connecting'}
+                                        onClick={() => onJoinRoom(roomCode)}
+                                        className="whot-lobby__pill whot-lobby__pill--active"
+                                    >
+                                        Join
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={connectionStatus === 'connecting'}
+                                        onClick={onCreateRoom}
+                                        className="whot-lobby__pill"
+                                    >
+                                        Create
+                                    </button>
+                                </div>
+                                {connectionStatus === 'error' && (
+                                    <span style={{ fontSize: 11, color: '#991b1b', fontWeight: 700 }}>
+                                        Could not connect to room server.
+                                    </span>
+                                )}
+                            </div>
+                        )
+                    )}
+
+                    {!isOnline && (
+                        <div className="whot-lobby__field">
                         <label className="whot-lobby__label">PLAYERS</label>
                         <div className="whot-lobby__pills">
                             {[2, 3, 4].map(count => (
@@ -96,6 +168,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                             ))}
                         </div>
                     </div>
+                    )}
 
                     <div className="whot-lobby__field">
                         <div className="whot-lobby__stepper-row">
@@ -173,9 +246,18 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <motion.button
                     whileTap={{ scale: 0.97 }}
                     onClick={onStartGame}
+                    disabled={isOnline && (!isHost || roomPlayers.length < 2 || connectionStatus !== 'connected')}
                     className="whot-lobby__deal"
                 >
-                    DEAL CARDS
+                    {isOnline
+                        ? connectionStatus !== 'connected'
+                            ? 'JOIN OR CREATE ROOM'
+                            : !isHost
+                                ? 'WAITING FOR HOST...'
+                                : roomPlayers.length < 2
+                                    ? 'WAITING FOR PLAYERS (2+)'
+                                    : 'DEAL CARDS'
+                        : 'DEAL CARDS'}
                 </motion.button>
             </div>
 
