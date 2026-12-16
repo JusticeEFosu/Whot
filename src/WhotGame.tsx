@@ -1,0 +1,1041 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import './WhotStyles.css';
+import {
+    WhotCard,
+    WhotShape,
+    WhotGameState,
+    AnimationEvent,
+    SHAPE_SYMBOLS,
+} from './services/whotTypes';
+import {
+    initializeGame,
+    playCombo,
+    playerDrawCards,
+    getNextPlayableInCombo,
+    isComboReadyToPlay,
+    executeAITurn,
+} from './services/whotLogic';
+
+interface WhotGameProps {
+    onWin?: (amount: number) => void;
+    onLoss?: (amount: number) => void;
+    balance?: number;
+}
+
+// ==================== CARD COMPONENT ====================
+const Card: React.FC<{
+    card: WhotCard;
+    isPlayable?: boolean;
+    isSelected?: boolean;
+    comboOrder?: number;
+    onClick?: () => void;
+    faceDown?: boolean;
+    small?: boolean;
+    index?: number;
+}> = ({ card, isPlayable, isSelected, comboOrder, onClick, faceDown, small, index = 0 }) => {
+    const imageSrc = faceDown
+        ? '/assets/games/whot/card_back.png'
+        : `/assets/games/whot/${card.shape}_${card.value}.png`;
+
+    const playableClass = isPlayable ? 'whot-card--playable' : '';
+    const selectedClass = isSelected ? 'whot-card--selected' : '';
+    const disabledClass = !isPlayable && !isSelected && onClick ? 'whot-card--disabled' : '';
+    const sizeClass = small ? 'whot-card--small' : 'whot-card--normal';
+    const canInteract = Boolean(onClick && (isPlayable || isSelected));
+
+    return (
+        <motion.div
+            layoutId={!faceDown ? `card-${card.id}` : undefined}
+            initial={faceDown ? { scale: 0.8, opacity: 0 } : { scale: 0.8, opacity: 0 }}
+            animate={{
+                scale: isSelected ? 1.08 : 1,
+                y: isPlayable && !isSelected ? -4 : isSelected ? -24 : 0,
+                opacity: 1,
+            }}
+            whileHover={canInteract ? { scale: 1.12, y: isSelected ? -26 : -16, zIndex: 50 } : undefined}
+            whileTap={canInteract ? { scale: 0.95 } : undefined}
+            transition={{ type: 'spring', stiffness: 400, damping: 25 }}
+            className={`whot-card ${sizeClass} ${playableClass} ${selectedClass} ${disabledClass}`}
+            onClick={canInteract ? onClick : undefined}
+            style={{
+                backgroundImage: `url(${imageSrc})`,
+                backgroundSize: 'contain',
+                backgroundRepeat: 'no-repeat',
+                backgroundPosition: 'center',
+                backgroundColor: 'white',
+            }}
+        >
+            {comboOrder && comboOrder > 0 && (
+                <span className="whot-card__badge">{comboOrder}</span>
+            )}
+            <span className="sr-only">{card.shape} {card.value}</span>
+        </motion.div>
+    );
+};
+
+// ==================== FLYING CARD (ANIMATION) ====================
+const FlyingCard: React.FC<{
+    event: AnimationEvent;
+    playerRefs: React.MutableRefObject<Record<number, HTMLDivElement | null>>;
+    deckRef: React.RefObject<HTMLDivElement | null>;
+    discardRef: React.RefObject<HTMLDivElement | null>;
+    tableRef: React.RefObject<HTMLDivElement | null>;
+    onComplete: () => void;
+}> = ({ event, playerRefs, deckRef, discardRef, tableRef, onComplete }) => {
+    const [coords, setCoords] = useState<{ from: { x: number; y: number }; to: { x: number; y: number } } | null>(null);
+
+    useEffect(() => {
+        const tableRect = tableRef.current?.getBoundingClientRect();
+        if (!tableRect) { onComplete(); return; }
+
+        let fromEl: HTMLDivElement | null = null;
+        let toEl: HTMLDivElement | null = null;
+
+        if (event.type === 'play-card') {
+            fromEl = event.fromPlayerIndex === -1
+                ? deckRef.current
+                : playerRefs.current[event.fromPlayerIndex] || null;
+            toEl = discardRef.current;
+        } else if (event.type === 'reshuffle') {
+            fromEl = discardRef.current;
+            toEl = deckRef.current;
+        } else {
+            fromEl = deckRef.current;
+            toEl = event.toPlayerIndex !== undefined ? playerRefs.current[event.toPlayerIndex] || null : null;
+        }
+
+        if (!fromEl || !toEl) { onComplete(); return; }
+
+        const fromRect = fromEl.getBoundingClientRect();
+        const toRect = toEl.getBoundingClientRect();
+
+        setCoords({
+            from: {
+                x: fromRect.left + fromRect.width / 2 - tableRect.left,
+                y: fromRect.top + fromRect.height / 2 - tableRect.top,
+            },
+            to: {
+                x: toRect.left + toRect.width / 2 - tableRect.left,
+                y: toRect.top + toRect.height / 2 - tableRect.top,
+            },
+        });
+    }, [event, playerRefs, deckRef, discardRef, tableRef, onComplete]);
+
+    if (!coords) return null;
+
+    const isFaceDown = event.type === 'draw-card' || event.type === 'reshuffle';
+    const imageSrc = isFaceDown
+        ? '/assets/games/whot/card_back.png'
+        : `/assets/games/whot/${event.card?.shape}_${event.card?.value}.png`;
+
+    return (
+        <motion.div
+            className="whot-flying-card"
+            initial={{
+                x: coords.from.x - 30,
+                y: coords.from.y - 45,
+                scale: 0.6,
+                opacity: 1,
+                rotate: 0,
+            }}
+            animate={{
+                x: coords.to.x - 30,
+                y: coords.to.y - 45,
+                scale: 1,
+                opacity: 1,
+                rotate: event.type === 'play-card' ? 360 : event.type === 'reshuffle' ? -360 : 0,
+            }}
+            exit={{ opacity: 0, scale: 0.5 }}
+            transition={{
+                duration: event.type === 'play-card' ? 0.8 : 0.35,
+                ease: [0.22, 1, 0.36, 1],
+            }}
+            onAnimationComplete={onComplete}
+            style={{
+                backgroundImage: `url(${imageSrc})`,
+                backgroundSize: 'contain',
+                backgroundRepeat: 'no-repeat',
+                backgroundPosition: 'center',
+                backgroundColor: 'white',
+            }}
+        />
+    );
+};
+
+// ==================== SHAPE SELECTOR MODAL ====================
+const ShapeSelector: React.FC<{ onSelect: (shape: WhotShape) => void }> = ({ onSelect }) => {
+    const shapes: WhotShape[] = ['circle', 'triangle', 'cross', 'square', 'star'];
+
+    return (
+        <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50"
+        >
+            <motion.div
+                initial={{ scale: 0.8, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                className="bg-gray-800 rounded-2xl p-6 border border-gray-700 shadow-2xl"
+            >
+                <h3 className="text-lg font-bold text-white text-center mb-4">Choose a Shape</h3>
+                <div className="grid grid-cols-3 gap-3">
+                    {shapes.map(shape => (
+                        <motion.button
+                            key={shape}
+                            whileHover={{ scale: 1.1 }}
+                            whileTap={{ scale: 0.95 }}
+                            className="p-2 rounded-xl transition-colors flex flex-col items-center gap-1 hover:bg-white/10"
+                            onClick={() => onSelect(shape)}
+                        >
+                            <img
+                                src={`/assets/games/whot/${shape}.png`}
+                                alt={shape}
+                                className="w-12 h-12 object-contain drop-shadow-lg"
+                            />
+                            <span className="text-white text-[10px] font-bold uppercase">{shape}</span>
+                        </motion.button>
+                    ))}
+                </div>
+            </motion.div>
+        </motion.div>
+    );
+};
+
+const AI_AVATAR_COLORS = [
+    'linear-gradient(135deg, #3b82f6, #1d4ed8)',
+    'linear-gradient(135deg, #ec4899, #be185d)',
+    'linear-gradient(135deg, #f59e0b, #b45309)',
+    'linear-gradient(135deg, #10b981, #047857)',
+    'linear-gradient(135deg, #8b5cf6, #6d28d9)',
+];
+
+// ==================== AI SEAT COMPONENT ====================
+const AIPlayerSeat: React.FC<{
+    player: { id: number; name: string; hand: WhotCard[] };
+    wins: number;
+    isActive: boolean;
+    seatClass: string;
+    refCallback: (el: HTMLDivElement | null) => void;
+}> = ({ player, wins, isActive, seatClass, refCallback }) => {
+    const isLastCard = player.hand.length === 1;
+    const avatarBg = AI_AVATAR_COLORS[(player.id - 1) % AI_AVATAR_COLORS.length];
+
+    return (
+        <div
+            ref={refCallback}
+            className={`whot-seat ${seatClass} ${isActive ? 'whot-seat--active' : 'whot-seat--inactive'}`}
+        >
+            <div className="whot-seat__avatar" style={{ background: avatarBg }}>
+                {player.name.charAt(0)}
+                {isActive && (
+                    <motion.span
+                        className="whot-seat__turn-ring"
+                        animate={{ scale: [1, 1.25, 1], opacity: [0.9, 0.3, 0.9] }}
+                        transition={{ repeat: Infinity, duration: 1.2 }}
+                    />
+                )}
+            </div>
+
+            <div className="whot-seat__info">
+                <div className="whot-seat__name-row">
+                    <span className="whot-seat__name">{player.name}</span>
+                    {wins > 0 && <span className="whot-seat__wins">★{wins}</span>}
+                </div>
+                <div className="whot-seat__meta">
+                    <span className="whot-seat__cards-pill">
+                        {player.hand.length} {player.hand.length === 1 ? 'card' : 'cards'}
+                    </span>
+                </div>
+            </div>
+
+            {isLastCard && (
+                <motion.div
+                    animate={{ scale: [1, 1.12, 1] }}
+                    transition={{ repeat: Infinity, duration: 1 }}
+                    className="whot-checkup"
+                >
+                    LAST!
+                </motion.div>
+            )}
+        </div>
+    );
+};
+
+// ==================== MAIN GAME COMPONENT ====================
+const WhotGame: React.FC<WhotGameProps> = () => {
+    // Setup & session state
+    const [playerCount, setPlayerCount] = useState(2);
+    const [sessionScores, setSessionScores] = useState<Record<number, number>>({});
+    const [lastWinnerIndex, setLastWinnerIndex] = useState<number | null>(null);
+
+    // Game state
+    const [gameState, setGameState] = useState<WhotGameState | null>(null);
+    const [comboQueue, setComboQueue] = useState<WhotCard[]>([]);
+    const [showShapePicker, setShowShapePicker] = useState(false);
+    const [isProcessing, setIsProcessing] = useState(false);
+    const [isAnimating, setIsAnimating] = useState(false);
+    const [isDeckShuffling, setIsDeckShuffling] = useState(false);
+    const hasHandledEnd = useRef(false);
+
+    // Refs for animation positioning
+    const playerRefs = useRef<Record<number, HTMLDivElement | null>>({});
+    const deckRef = useRef<HTMLDivElement | null>(null);
+    const discardRef = useRef<HTMLDivElement | null>(null);
+    const tableRef = useRef<HTMLDivElement | null>(null);
+
+    // Animation queue state
+    const [flyingEvents, setFlyingEvents] = useState<AnimationEvent[]>([]);
+    const [pendingState, setPendingState] = useState<WhotGameState | null>(null);
+    const [animatedTopCard, setAnimatedTopCard] = useState<WhotCard | null>(null);
+    const [comboStepCount, setComboStepCount] = useState(0);
+    const [comboCallout, setComboCallout] = useState<{
+        text: string;
+        tier: 'double' | 'triple' | 'mega' | 'godlike' | 'penalty';
+    } | null>(null);
+    const [screenShake, setScreenShake] = useState<'none' | 'light' | 'heavy'>('none');
+
+    const phase = gameState?.phase || 'setup';
+
+    // ==================== ANIMATION ORCHESTRATOR ====================
+    const applyStateWithAnimation = useCallback((newState: WhotGameState) => {
+        const events = newState.lastAnimationEvents || [];
+        if (events.length === 0) {
+            setGameState(newState);
+            return;
+        }
+
+        setIsAnimating(true);
+        setPendingState(newState);
+        setAnimatedTopCard(null);
+        setComboStepCount(0);
+        setComboCallout(null);
+
+        // Check if a reshuffle is happening
+        if (events.some(e => e.type === 'reshuffle')) {
+            setIsDeckShuffling(true);
+            setTimeout(() => setIsDeckShuffling(false), 1200);
+        }
+
+        const playEvents = events.filter(e => e.type === 'play-card');
+        const maxDelay = Math.max(...events.map(e => e.delay || 0));
+
+        events.forEach((event) => {
+            const delay = event.delay || 0;
+            setTimeout(() => {
+                setFlyingEvents(prev => [...prev, event]);
+            }, delay);
+
+            // Update visible discard pile card-by-card as each played card lands
+            if (event.type === 'play-card' && event.card) {
+                const landedCard = event.card;
+                const playIdx = playEvents.indexOf(event);
+                setTimeout(() => {
+                    setAnimatedTopCard(landedCard);
+                    if (playEvents.length > 1) {
+                        setComboStepCount(playIdx + 1);
+                    }
+                }, delay + 780);
+            }
+        });
+
+        // Trigger combo callout & screen shake when the final played card lands
+        if (playEvents.length >= 2 || newState.pendingPicks >= 4) {
+            const lastPlayDelay = playEvents.length > 0
+                ? Math.max(...playEvents.map(e => e.delay || 0))
+                : 0;
+
+            setTimeout(() => {
+                const count = playEvents.length;
+                const isWin = newState.phase === 'game-over';
+
+                let callout: { text: string; tier: 'double' | 'triple' | 'mega' | 'godlike' | 'penalty' } | null = null;
+                let shake: 'none' | 'light' | 'heavy' = 'none';
+
+                if (isWin && count >= 3) {
+                    callout = { text: `UNSTOPPABLE! ${count}x WIN!`, tier: 'godlike' };
+                    shake = 'heavy';
+                } else if (count >= 6) {
+                    callout = { text: `GODLIKE ${count}x COMBO!`, tier: 'godlike' };
+                    shake = 'heavy';
+                } else if (count >= 4) {
+                    callout = { text: `MEGA COMBO! ${count}x`, tier: 'mega' };
+                    shake = 'heavy';
+                } else if (count === 3) {
+                    callout = { text: 'TRIPLE COMBO!', tier: 'triple' };
+                    shake = 'light';
+                } else if (newState.pendingPicks >= 6) {
+                    callout = { text: `PICK ${newState.pendingPicks}!`, tier: 'penalty' };
+                    shake = 'heavy';
+                } else if (newState.pendingPicks >= 4) {
+                    callout = { text: `PICK ${newState.pendingPicks}!`, tier: 'penalty' };
+                    shake = 'light';
+                } else if (count === 2) {
+                    callout = { text: 'DOUBLE!', tier: 'double' };
+                }
+
+                if (callout) {
+                    setComboCallout(callout);
+                    setTimeout(() => setComboCallout(null), 1500);
+                }
+                if (shake !== 'none') {
+                    setScreenShake(shake);
+                    setTimeout(() => setScreenShake('none'), 450);
+                }
+            }, lastPlayDelay + 780);
+        }
+
+        // After all animations + flight time, apply the real state
+        setTimeout(() => {
+            setFlyingEvents([]);
+            setAnimatedTopCard(null);
+            setComboStepCount(0);
+            setGameState(newState);
+            setPendingState(null);
+            setIsAnimating(false);
+        }, maxDelay + 900);
+    }, []);
+
+    // ==================== GAME ACTIONS ====================
+    const startGame = useCallback(() => {
+        hasHandledEnd.current = false;
+        const startingPlayerIndex = lastWinnerIndex !== null
+            ? (lastWinnerIndex + 1) % playerCount
+            : undefined;
+        const newGame = initializeGame(playerCount, 'You', startingPlayerIndex);
+        setComboQueue([]);
+        setShowShapePicker(false);
+        setAnimatedTopCard(null);
+        setIsProcessing(false);
+        setGameState({
+            ...newGame,
+            players: newGame.players.map(p => ({ ...p, hand: [] })),
+            message: 'Shuffling & dealing...',
+        });
+        setTimeout(() => {
+            applyStateWithAnimation(newGame);
+        }, 50);
+    }, [playerCount, lastWinnerIndex, applyStateWithAnimation]);
+
+    const handleToggleComboCard = useCallback((card: WhotCard) => {
+        if (!gameState || isProcessing || isAnimating) return;
+        if (gameState.currentPlayerIndex !== 0) return;
+
+        const existingIndex = comboQueue.findIndex(c => c.id === card.id);
+        if (existingIndex !== -1) {
+            // Clicking an already-selected card trims the queue back to before that card
+            setComboQueue(prev => prev.slice(0, existingIndex));
+            return;
+        }
+
+        const topCard = gameState.discardPile[gameState.discardPile.length - 1];
+        const nextAllowed = getNextPlayableInCombo(
+            gameState.players[0].hand,
+            comboQueue,
+            topCard,
+            gameState.calledShape,
+            gameState.pendingPicks,
+            gameState.pendingPickType,
+            gameState.players.length
+        );
+
+        if (!nextAllowed.some(c => c.id === card.id)) return;
+        setComboQueue(prev => [...prev, card]);
+    }, [gameState, comboQueue, isProcessing, isAnimating]);
+
+    const handleClearCombo = useCallback(() => {
+        setComboQueue([]);
+        setShowShapePicker(false);
+    }, []);
+
+    const appendHumanLog = useCallback((
+        prevState: WhotGameState,
+        nextState: WhotGameState,
+        action: 'play' | 'draw',
+        cardsLabel: string,
+        drawnCards?: string[],
+        voluntaryDraw?: boolean
+    ): WhotGameState => {
+        const topCard = prevState.discardPile[prevState.discardPile.length - 1];
+        const human = prevState.players[0];
+        return {
+            ...nextState,
+            aiLogs: [
+                ...nextState.aiLogs,
+                {
+                    turn: nextState.aiLogs.length,
+                    playerName: human.name,
+                    action,
+                    tableTopCard: `${topCard.shape} ${topCard.value}`,
+                    calledShape: prevState.calledShape,
+                    pendingPicks: prevState.pendingPicks,
+                    hand: human.hand.map(c => `${c.shape} ${c.value}`),
+                    opponents: prevState.players
+                        .filter((_, i) => i !== 0)
+                        .map(p => ({ name: p.name, cardCount: p.hand.length })),
+                    candidates: [],
+                    cardsLabel,
+                    reason: action === 'draw'
+                        ? (voluntaryDraw ? 'Human voluntary draw (had legal plays)' : 'Human forced draw')
+                        : 'Human play',
+                    drawnCards,
+                    voluntaryDraw,
+                },
+            ],
+        };
+    }, []);
+
+    const handlePlayQueuedCombo = useCallback(() => {
+        if (!gameState || isProcessing || isAnimating || comboQueue.length === 0) return;
+        if (gameState.currentPlayerIndex !== 0) return;
+        if (!isComboReadyToPlay(comboQueue, gameState.pendingPicks, gameState.pendingPickType)) return;
+
+        const lastCard = comboQueue[comboQueue.length - 1];
+        const isWinningDrop = comboQueue.length === gameState.players[0].hand.length;
+
+        if (lastCard.shape === 'whot' && !isWinningDrop) {
+            setShowShapePicker(true);
+            return;
+        }
+
+        const rawNext = playCombo(gameState, 0, comboQueue);
+        const cardsLabel = comboQueue.map(c => `${c.shape} ${c.value}`).join(' -> ');
+        const newState = appendHumanLog(gameState, rawNext, 'play', cardsLabel);
+        applyStateWithAnimation(newState);
+        setComboQueue([]);
+        setShowShapePicker(false);
+    }, [gameState, comboQueue, isProcessing, isAnimating, applyStateWithAnimation, appendHumanLog]);
+
+    const handleShapeSelect = useCallback((shape: WhotShape) => {
+        if (!gameState || comboQueue.length === 0) return;
+        const rawNext = playCombo(gameState, 0, comboQueue, shape);
+        const cardsLabel = `${comboQueue.map(c => `${c.shape} ${c.value}`).join(' -> ')} (called ${shape})`;
+        const newState = appendHumanLog(gameState, rawNext, 'play', cardsLabel);
+        applyStateWithAnimation(newState);
+        setComboQueue([]);
+        setShowShapePicker(false);
+    }, [gameState, comboQueue, applyStateWithAnimation, appendHumanLog]);
+
+    const handleDrawCard = useCallback(() => {
+        if (!gameState || isProcessing || isAnimating) return;
+        if (gameState.currentPlayerIndex !== 0) return;
+
+        const drawCount = gameState.pendingPicks > 0 ? gameState.pendingPicks : 1;
+        const topCard = gameState.discardPile[gameState.discardPile.length - 1];
+        const hadLegalPlays = getNextPlayableInCombo(
+            gameState.players[0].hand,
+            [],
+            topCard,
+            gameState.calledShape,
+            gameState.pendingPicks,
+            gameState.pendingPickType,
+            gameState.players.length
+        ).length > 0;
+        const rawNext = playerDrawCards(gameState, 0, drawCount);
+        const drawnCards = rawNext.players[0].hand
+            .slice(gameState.players[0].hand.length)
+            .map(c => `${c.shape} ${c.value}`);
+        const cardsLabel = `Drew ${drawCount} ${drawCount === 1 ? 'card' : 'cards'}`;
+        const newState = appendHumanLog(gameState, rawNext, 'draw', cardsLabel, drawnCards, hadLegalPlays);
+        applyStateWithAnimation(newState);
+        setComboQueue([]);
+        setShowShapePicker(false);
+    }, [gameState, isProcessing, isAnimating, applyStateWithAnimation, appendHumanLog]);
+
+    // ==================== AI TURN LOGIC ====================
+    const aiTurnInProgress = useRef(false);
+
+    useEffect(() => {
+        if (!gameState || gameState.phase !== 'playing' || isAnimating) return;
+
+        if (gameState.currentPlayerIndex === 0) {
+            aiTurnInProgress.current = false;
+            setIsProcessing(false);
+            return;
+        }
+
+        if (aiTurnInProgress.current) return;
+        aiTurnInProgress.current = true;
+        setIsProcessing(true);
+
+        const timer = setTimeout(() => {
+            const newState = executeAITurn(gameState);
+            applyStateWithAnimation(newState);
+            aiTurnInProgress.current = false;
+            setIsProcessing(false);
+        }, 800 + Math.random() * 400);
+
+        return () => {
+            clearTimeout(timer);
+            aiTurnInProgress.current = false;
+        };
+    }, [gameState, isAnimating, applyStateWithAnimation]);
+
+    // ==================== GAME OVER HANDLER ====================
+    useEffect(() => {
+        if (gameState?.phase === 'game-over' && gameState.winner && !hasHandledEnd.current) {
+            hasHandledEnd.current = true;
+            const winnerId = gameState.winner.id;
+            setLastWinnerIndex(winnerId);
+            setSessionScores(prev => ({
+                ...prev,
+                [winnerId]: (prev[winnerId] || 0) + 1,
+            }));
+        }
+    }, [gameState?.phase, gameState?.winner]);
+
+    const resetGame = () => {
+        setGameState(null);
+        setComboQueue([]);
+        setShowShapePicker(false);
+        setAnimatedTopCard(null);
+        setSessionScores({});
+        setLastWinnerIndex(null);
+        setIsProcessing(false);
+        setIsAnimating(false);
+        setFlyingEvents([]);
+        setPendingState(null);
+    };
+
+    const exportAILog = useCallback((format: 'json' | 'txt') => {
+        if (!gameState) return;
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+        let content = '';
+        let mimeType = 'text/plain';
+
+        if (format === 'json') {
+            content = JSON.stringify({
+                seed: gameState.seed,
+                winner: gameState.winner?.name || null,
+                players: gameState.players.map(p => ({ name: p.name, remainingCards: p.hand.length })),
+                aiLogs: gameState.aiLogs,
+            }, null, 2);
+            mimeType = 'application/json';
+        } else {
+            const lines: string[] = [
+                `WHOT AI DECISION LOG (${new Date().toLocaleString()})`,
+                `Seed: ${gameState.seed}`,
+                `Winner: ${gameState.winner?.name || 'N/A'}`,
+                '='.repeat(60),
+                '',
+            ];
+            for (const entry of gameState.aiLogs) {
+                lines.push(`[Turn #${entry.turn}] ${entry.playerName} (${entry.action})`);
+                lines.push(`  Table: ${entry.tableTopCard}${entry.calledShape ? ` (called: ${entry.calledShape})` : ''}${entry.pendingPicks > 0 ? ` | Pending Picks: ${entry.pendingPicks}` : ''}`);
+                if (entry.opponents.length > 0) {
+                    lines.push(`  Opponents: ${entry.opponents.map(o => `${o.name}(${o.cardCount})`).join(', ')}`);
+                }
+                if (entry.hand.length > 0) {
+                    lines.push(`  Hand (${entry.hand.length}): ${entry.hand.join(', ')}`);
+                }
+                lines.push(`  Chosen: ${entry.cardsLabel}  [Reason: ${entry.reason}${entry.score !== undefined ? ` | Score: ${entry.score}` : ''}]`);
+                if (entry.drawnCards && entry.drawnCards.length > 0) {
+                    lines.push(`  Drawn: ${entry.drawnCards.join(', ')}`);
+                }
+                if (entry.selectionInfo) {
+                    const s = entry.selectionInfo;
+                    lines.push(`  Selection: best=${s.bestScore}, window=${s.windowCount}, random=${s.wasRandom}, hitCap=${s.hitComboCap}`);
+                }
+                if (entry.candidates.length > 0) {
+                    lines.push(`  Top Candidates:`);
+                    for (const cand of entry.candidates) {
+                        const comp = cand.components
+                            ? ` [shed:${cand.components.shedding} spec:${cand.components.special} chk:${cand.components.checkmate} ins:${cand.components.insurance} shp:${cand.components.shape}]`
+                            : '';
+                        lines.push(`    - ${cand.combo} => ${cand.score} (${cand.breakdown})${comp}`);
+                    }
+                }
+                lines.push('');
+            }
+            content = lines.join('\n');
+        }
+
+        const blob = new Blob([content], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `whot-ai-log-${timestamp}.${format}`;
+        a.click();
+        URL.revokeObjectURL(url);
+    }, [gameState]);
+
+    // ==================== SETUP SCREEN ====================
+    if (phase === 'setup' || !gameState) {
+        return (
+            <div className="whot-setup">
+                <motion.h2
+                    initial={{ y: -30, opacity: 0 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    className="whot-setup__title"
+                >
+                    <span className="whot-setup__brand">WHOT</span> Pro League
+                </motion.h2>
+                <p className="whot-setup__subtitle">Nigerian Card Game Classic</p>
+
+                {/* Player Count */}
+                <div className="whot-setup__section">
+                    <label className="whot-setup__label">Number of Players</label>
+                    <div className="whot-setup__grid whot-setup__grid--3">
+                        {[2, 3, 4].map(count => (
+                            <button
+                                key={count}
+                                onClick={() => setPlayerCount(count)}
+                                className={`whot-setup__btn ${playerCount === count ? 'whot-setup__btn--active' : ''}`}
+                            >
+                                {count}P
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
+                {/* Start */}
+                <motion.button
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={startGame}
+                    className="whot-setup__start"
+                >
+                    Start Session
+                </motion.button>
+            </div>
+        );
+    }
+
+    // ==================== GAME SCREEN ====================
+    const topCard = gameState.discardPile[gameState.discardPile.length - 1];
+    const humanPlayer = gameState.players[0];
+    const isHumanTurn = gameState.currentPlayerIndex === 0 && phase === 'playing';
+    const playableCards = isHumanTurn && !isAnimating
+        ? getNextPlayableInCombo(
+            humanPlayer.hand,
+            comboQueue,
+            topCard,
+            gameState.calledShape,
+            gameState.pendingPicks,
+            gameState.pendingPickType,
+            gameState.players.length
+        )
+        : [];
+    const comboReady = isComboReadyToPlay(comboQueue, gameState.pendingPicks, gameState.pendingPickType);
+    const fivesNeeded = gameState.pendingPickType === 'PICK_THREE' ? Math.ceil(gameState.pendingPicks / 3) : 0;
+    const aiPlayers = gameState.players.slice(1);
+    const humanLastCard = humanPlayer.hand.length === 1;
+    const humanWins = sessionScores[0] || 0;
+
+    const getSeatClass = (aiIndex: number, totalAi: number): string => {
+        if (totalAi === 1) return 'whot-seat--top';
+        if (totalAi === 2) return aiIndex === 0 ? 'whot-seat--top-left' : 'whot-seat--top-right';
+        if (aiIndex === 0) return 'whot-seat--left';
+        if (aiIndex === 1) return 'whot-seat--top';
+        return 'whot-seat--right';
+    };
+
+    const handCards = humanPlayer.hand.filter(c => !comboQueue.some(q => q.id === c.id));
+    const handOverlap = handCards.length <= 5 ? -6 : handCards.length <= 8 ? -12 : -16;
+
+    return (
+        <div
+            className={`whot-container ${screenShake === 'light' ? 'whot-shake--light' : screenShake === 'heavy' ? 'whot-shake--heavy' : ''}`}
+            ref={tableRef}
+            style={{ position: 'relative' }}
+        >
+            {/* Flying card animations - moved here to fly OVER the whole table */}
+            <AnimatePresence>
+                {flyingEvents.map((event, i) => (
+                    <FlyingCard
+                        key={`fly-${i}-${event.card?.id || 'reshuffle'}`}
+                        event={event}
+                        playerRefs={playerRefs}
+                        deckRef={deckRef}
+                        discardRef={discardRef}
+                        tableRef={tableRef}
+                        onComplete={() => { }}
+                    />
+                ))}
+            </AnimatePresence>
+
+            {/* Shape selector modal */}
+            <AnimatePresence>
+                {(phase === 'choosing-shape' || (showShapePicker && phase === 'playing')) && (
+                    <ShapeSelector onSelect={handleShapeSelect} />
+                )}
+            </AnimatePresence>
+
+            {/* ===== FULL FELT TABLE ===== */}
+            <div className="whot-table">
+                {/* Clockwise AI Seats (grid on mobile, table edges on desktop) */}
+                <div className="whot-opponents-grid">
+                    {aiPlayers.map((player, idx) => (
+                        <AIPlayerSeat
+                            key={player.id}
+                            player={player}
+                            wins={sessionScores[player.id] || 0}
+                            isActive={gameState.currentPlayerIndex === player.id}
+                            seatClass={getSeatClass(idx, aiPlayers.length)}
+                            refCallback={(el) => { playerRefs.current[player.id] = el; }}
+                        />
+                    ))}
+                </div>
+
+                {/* Status Message (dedicated row so it never overlaps cards) */}
+                <div className="whot-message-area">
+                    <AnimatePresence mode="popLayout">
+                        <motion.div
+                            key={gameState.message}
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -6 }}
+                            className={`whot-message ${gameState.phase === 'game-over' && gameState.winner?.isHuman ? 'whot-message--win' : ''}`}
+                        >
+                            {gameState.message}
+                        </motion.div>
+                    </AnimatePresence>
+                </div>
+
+                {/* Center area: Deck + Discard */}
+                <div className="whot-center">
+                    {/* Draw Deck */}
+                    <div
+                        ref={deckRef}
+                        className={`whot-deck ${isDeckShuffling ? 'whot-deck--shuffling' : ''}`}
+                        onClick={isHumanTurn && !isAnimating ? handleDrawCard : undefined}
+                    >
+                        <div className="whot-deck__card" style={{ backgroundImage: "url('/assets/games/whot/card_back.png')" }} />
+                        <div className="whot-deck__card whot-deck__card--stack1" style={{ backgroundImage: "url('/assets/games/whot/card_back.png')" }} />
+                        <div className="whot-deck__card whot-deck__card--stack2" style={{ backgroundImage: "url('/assets/games/whot/card_back.png')" }} />
+                        <span className="whot-deck__count">{isDeckShuffling ? '...' : gameState.deck.length}</span>
+                    </div>
+
+                    {/* Discard Pile */}
+                    <div ref={discardRef} className="whot-discard-pile">
+                        {gameState.discardPile.length > 2 && (
+                            <div className="whot-discard-pile__under whot-discard-pile__under--2" />
+                        )}
+                        {gameState.discardPile.length > 1 && (
+                            <div className="whot-discard-pile__under whot-discard-pile__under--1" />
+                        )}
+                        <Card card={animatedTopCard || topCard} />
+                        {gameState.pendingPicks > 0 && (
+                            <motion.div
+                                animate={{ scale: [1, 1.08, 1] }}
+                                transition={{ repeat: Infinity, duration: 0.9 }}
+                                className="whot-pending-badge"
+                            >
+                                PICK {gameState.pendingPicks}!
+                            </motion.div>
+                        )}
+                        <AnimatePresence>
+                            {comboStepCount >= 2 && (
+                                <motion.div
+                                    key={`combo-step-${comboStepCount}`}
+                                    initial={{ scale: 0.4, opacity: 0, y: 10 }}
+                                    animate={{ scale: 1.15, opacity: 1, y: 0 }}
+                                    exit={{ scale: 0.8, opacity: 0 }}
+                                    transition={{ type: 'spring', stiffness: 500, damping: 20 }}
+                                    className="whot-combo-counter"
+                                >
+                                    {comboStepCount}x!
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
+                        <AnimatePresence>
+                            {comboCallout && (
+                                <motion.div
+                                    key={comboCallout.text}
+                                    initial={{ scale: 0.4, opacity: 0, y: 16 }}
+                                    animate={{ scale: 1, opacity: 1, y: -12 }}
+                                    exit={{ scale: 1.15, opacity: 0, y: -36 }}
+                                    transition={{ type: 'spring', stiffness: 360, damping: 18 }}
+                                    className={`whot-combo-callout whot-combo-callout--${comboCallout.tier}`}
+                                >
+                                    {comboCallout.text}
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
+                        {gameState.calledShape && (
+                            <div className="whot-discard-pile__shape">
+                                {SHAPE_SYMBOLS[gameState.calledShape]} {gameState.calledShape}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+
+            {/* ===== HUMAN HAND ===== */}
+            <div className="whot-human-area" ref={(el) => { playerRefs.current[0] = el; }}>
+                {/* Player indicator */}
+                <div className="whot-human-area__header">
+                    <div className={`whot-human-indicator ${isHumanTurn ? 'whot-human-indicator--active' : ''}`}>
+                        You ({humanPlayer.hand.length}){humanWins > 0 ? ` • ★${humanWins}` : ''}
+                    </div>
+                    {humanLastCard && (
+                        <motion.div
+                            animate={{ scale: [1, 1.15, 1] }}
+                            transition={{ repeat: Infinity, duration: 0.8 }}
+                            className="whot-checkup whot-checkup--you"
+                        >
+                            LAST CARD!
+                        </motion.div>
+                    )}
+                </div>
+
+                {/* Dedicated Combo Staging Row - zero overlap so order badges are always clear */}
+                <AnimatePresence>
+                    {comboQueue.length > 0 && (
+                        <motion.div
+                            initial={{ opacity: 0, y: 12, scale: 0.95 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: 8, scale: 0.95 }}
+                            transition={{ duration: 0.2 }}
+                            className="whot-combo-staging"
+                        >
+                            <div className="whot-combo-staging__label">
+                                Combo ({comboQueue.length}) — tap a card to return
+                            </div>
+                            <div className="whot-combo-staging__cards">
+                                {comboQueue.map((card, comboIndex) => (
+                                    <motion.div
+                                        key={`staged-${card.id}`}
+                                        layout
+                                        initial={{ opacity: 0, scale: 0.7, y: 20 }}
+                                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                                        exit={{ opacity: 0, scale: 0.7, y: 20 }}
+                                        transition={{ duration: 0.2 }}
+                                        className="whot-combo-staging__slot"
+                                    >
+                                        <Card
+                                            card={card}
+                                            isPlayable={true}
+                                            isSelected={true}
+                                            comboOrder={comboIndex + 1}
+                                            onClick={() => handleToggleComboCard(card)}
+                                            index={comboIndex}
+                                        />
+                                    </motion.div>
+                                ))}
+                            </div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+
+                {/* Card hand - clip-free & scroll-safe */}
+                <div className={`whot-human-hand ${handCards.length >= 7 ? 'whot-human-hand--wrapped' : ''}`}>
+                    <div className="whot-human-hand__inner">
+                        <AnimatePresence>
+                            {handCards.map((card, index) => {
+                                return (
+                                    <motion.div
+                                        key={card.id}
+                                        layout
+                                        initial={{ opacity: 0, y: 60, scale: 0.5 }}
+                                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                                        exit={{ opacity: 0, scale: 0.3, y: -80 }}
+                                        transition={{ duration: 0.3, delay: index * 0.02 }}
+                                        className="whot-human-hand__slot"
+                                        style={{
+                                            zIndex: index,
+                                            marginLeft: index === 0 ? 0 : handOverlap,
+                                        }}
+                                    >
+                                        <Card
+                                            card={card}
+                                            isPlayable={playableCards.some(c => c.id === card.id)}
+                                            isSelected={false}
+                                            onClick={() => handleToggleComboCard(card)}
+                                            index={index}
+                                        />
+                                    </motion.div>
+                                );
+                            })}
+                        </AnimatePresence>
+                    </div>
+                </div>
+
+                {/* Action buttons */}
+                <AnimatePresence>
+                    {isHumanTurn && !isAnimating && (
+                        <motion.div
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 10 }}
+                            className="whot-actions"
+                        >
+                            {comboQueue.length > 0 ? (
+                                <>
+                                    <button
+                                        onClick={handlePlayQueuedCombo}
+                                        disabled={!comboReady}
+                                        className={`whot-actions__btn whot-actions__btn--play ${!comboReady ? 'whot-actions__btn--disabled' : ''}`}
+                                    >
+                                        {comboQueue.length === 1
+                                            ? 'Play Card'
+                                            : `Drop Combo (${comboQueue.length})`}
+                                    </button>
+                                    <button
+                                        onClick={handleClearCombo}
+                                        className="whot-actions__btn whot-actions__btn--clear"
+                                    >
+                                        Clear
+                                    </button>
+                                </>
+                            ) : gameState.pendingPicks > 0 ? (
+                                <button onClick={handleDrawCard} className="whot-actions__btn whot-actions__btn--danger">
+                                    Pick {gameState.pendingPicks} Cards
+                                </button>
+                            ) : (
+                                <button onClick={handleDrawCard} className="whot-actions__btn whot-actions__btn--draw">
+                                    Draw Card
+                                </button>
+                            )}
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+            </div>
+
+            {/* ===== GAME OVER OVERLAY ===== */}
+            <AnimatePresence>
+                {phase === 'game-over' && gameState.winner && (
+                    <motion.div
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        className="whot-gameover-overlay"
+                    >
+                        <motion.div
+                            initial={{ scale: 0.5, rotate: -10 }}
+                            animate={{ scale: 1, rotate: 0 }}
+                            className="whot-gameover-card"
+                        >
+                            <div className="whot-gameover-card__icon">
+                                {gameState.winner.isHuman ? 'WINNER' : 'GAME OVER'}
+                            </div>
+                            <h3 className={`whot-gameover-card__title ${gameState.winner.isHuman ? 'whot-gameover-card__title--win' : 'whot-gameover-card__title--lose'}`}>
+                                {gameState.winner.isHuman ? 'YOU WIN!' : `${gameState.winner.name} Wins`}
+                            </h3>
+                            <p className="whot-gameover-card__subtitle">
+                                {gameState.players.map(p => `${p.name}: ${sessionScores[p.id] || 0}`).join(' • ')}
+                            </p>
+                            <div className="whot-gameover-card__actions">
+                                <button onClick={startGame} className="whot-gameover-card__btn whot-gameover-card__btn--play">
+                                    Play Again
+                                </button>
+                                <button onClick={() => exportAILog('txt')} className="whot-gameover-card__btn whot-gameover-card__btn--log">
+                                    Export .TXT
+                                </button>
+                                <button onClick={() => exportAILog('json')} className="whot-gameover-card__btn whot-gameover-card__btn--log">
+                                    Export .JSON
+                                </button>
+                                <button onClick={resetGame} className="whot-gameover-card__btn whot-gameover-card__btn--settings">
+                                    Settings
+                                </button>
+                            </div>
+                        </motion.div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </div>
+    );
+};
+
+export default WhotGame;

@@ -1,0 +1,116 @@
+// WHOT Card Game Type Definitions
+
+export type WhotShape = 'circle' | 'triangle' | 'cross' | 'square' | 'star' | 'whot';
+
+export interface WhotCard {
+    id: string;
+    shape: WhotShape;
+    value: number; // 1-14 for regular cards, 20 for Whot
+}
+
+export interface WhotPlayer {
+    id: number;
+    name: string;
+    hand: WhotCard[];
+    isAI: boolean;
+    isHuman: boolean;
+}
+
+export type GamePhase = 'setup' | 'playing' | 'choosing-shape' | 'game-over';
+
+// Animation events for the UI to visualize card movements
+export type AnimationEventType = 'play-card' | 'draw-card' | 'reshuffle';
+export interface AnimationEvent {
+    type: AnimationEventType;
+    card?: WhotCard;          // Optional for reshuffle
+    fromPlayerIndex: number;   // who is the source (for play = source, for draw = -1 (deck), reshuffle = -2 (pile))
+    toPlayerIndex?: number;    // who receives (for draw = target player, for play = -1 (pile), reshuffle = -1 (deck))
+    delay?: number;            // stagger delay in ms for multi-card draws/reshuffle
+}
+
+export type PendingPickType = 'NONE' | 'PICK_TWO' | 'PICK_THREE';
+
+export interface AIScoreBreakdown {
+    shedding: number;
+    special: number;
+    checkmate: number;
+    insurance: number;
+    shape: number;
+    total: number;
+}
+
+export interface AICandidateLog {
+    combo: string;
+    score: number;
+    breakdown: string;
+    components?: AIScoreBreakdown;
+}
+
+export interface AIDecisionLogEntry {
+    turn: number;
+    playerName: string;
+    action: 'play' | 'draw' | 'event';
+    tableTopCard: string;
+    calledShape: WhotShape | null;
+    pendingPicks: number;
+    hand: string[];
+    opponents: { name: string; cardCount: number }[];
+    candidates: AICandidateLog[];
+    cardsLabel: string;
+    reason: string;
+    score?: number;
+    drawnCards?: string[];
+    voluntaryDraw?: boolean;
+    selectionInfo?: {
+        bestScore: number;
+        windowCount: number;
+        wasRandom: boolean;
+        hitComboCap: boolean;
+    };
+}
+
+export interface WhotGameState {
+    deck: WhotCard[];
+    discardPile: WhotCard[];
+    players: WhotPlayer[];
+    currentPlayerIndex: number;
+    direction: 1 | -1; // 1 = clockwise, -1 = counter-clockwise
+    pendingPicks: number; // Accumulated Pick 2 or Pick 3 count
+    pendingPickType: PendingPickType; // Whether pending picks are from Pick 2 (undefendable) or Pick 3 (1-for-1 defendable)
+    calledShape: WhotShape | null; // Shape called after playing Whot card
+    phase: GamePhase;
+    message: string;
+    winner: WhotPlayer | null;
+    lastAction: string;
+    lastAnimationEvents: AnimationEvent[]; // Card movements for the UI to animate
+    aiLogs: AIDecisionLogEntry[]; // AI & match decision history for post-match review
+    seed: number; // RNG seed for reproducible matches
+}
+
+export type WhotActionType =
+    | 'PLAY_CARD'
+    | 'DRAW_CARD'
+    | 'CALL_SHAPE'
+    | 'PASS'
+    | 'ACCEPT_PICKS';
+
+export interface WhotAction {
+    type: WhotActionType;
+    card?: WhotCard;
+    shape?: WhotShape;
+    playerId: number;
+}
+
+// Card display colors for each shape
+// SHAPE_COLORS removed — card styling now uses images
+
+// Shape symbols for display
+export const SHAPE_SYMBOLS: Record<WhotShape, string> = {
+    circle: '●',
+    triangle: '▲',
+    cross: '✚',
+    square: '■',
+    star: '★',
+    whot: 'W',
+};
+
