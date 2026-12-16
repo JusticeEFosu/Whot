@@ -30,6 +30,22 @@ export interface AnimationEvent {
 
 export type PendingPickType = 'NONE' | 'PICK_TWO' | 'PICK_THREE';
 
+export interface HouseRules {
+    defendPickTwo: boolean;       // Allow defending/counter-attacking Pick 2 with a 2 (1-for-1)
+    allowCheckupWith1Or8: boolean; // Allow winning the game on a 1 (Hold On) or 8 (Suspension)
+    allowCheckupWith20: boolean;  // Allow winning the game on a 20 (Whot)
+    whotCount: number;            // Number of Whot (20) cards per deck (0 to 5)
+    deckCount: 1 | 2;             // 1 deck (54 cards) or 2 decks (108 cards)
+}
+
+export const DEFAULT_HOUSE_RULES: HouseRules = {
+    defendPickTwo: false,
+    allowCheckupWith1Or8: true,
+    allowCheckupWith20: true,
+    whotCount: 5,
+    deckCount: 1,
+};
+
 export interface AIScoreBreakdown {
     shedding: number;
     special: number;
@@ -85,6 +101,7 @@ export interface WhotGameState {
     lastAnimationEvents: AnimationEvent[]; // Card movements for the UI to animate
     aiLogs: AIDecisionLogEntry[]; // AI & match decision history for post-match review
     seed: number; // RNG seed for reproducible matches
+    houseRules: HouseRules; // Active house rules for this match
 }
 
 export type WhotActionType =

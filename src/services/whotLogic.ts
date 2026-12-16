@@ -10,6 +10,8 @@ import {
     AIScoreBreakdown,
     GamePhase,
     AnimationEvent,
+    HouseRules,
+    DEFAULT_HOUSE_RULES,
 } from './whotTypes';
 
 /**
@@ -39,23 +41,37 @@ const DECK_COMPOSITION: Record<WhotShape, number[]> = {
 };
 
 /**
- * Create a standard 54-card Nigerian WHOT deck
+ * Create a Nigerian WHOT deck respecting house rules (1 or 2 decks, 0-5 Whot cards per deck)
  */
-export const createDeck = (): WhotCard[] => {
+export const createDeck = (houseRules: HouseRules = DEFAULT_HOUSE_RULES): WhotCard[] => {
     const deck: WhotCard[] = [];
     let id = 0;
+    const deckCopies = houseRules.deckCount === 2 ? 2 : 1;
+    const whotLimit = Math.max(0, Math.min(5, houseRules.whotCount));
 
-    for (const [shape, values] of Object.entries(DECK_COMPOSITION)) {
-        for (const value of values) {
-            deck.push({
-                id: `card-${id++}`,
-                shape: shape as WhotShape,
-                value,
-            });
+    for (let copy = 0; copy < deckCopies; copy++) {
+        for (const [shape, values] of Object.entries(DECK_COMPOSITION)) {
+            const effectiveValues = shape === 'whot' ? values.slice(0, whotLimit) : values;
+            for (const value of effectiveValues) {
+                deck.push({
+                    id: `card-${id++}`,
+                    shape: shape as WhotShape,
+                    value,
+                });
+            }
         }
     }
 
     return deck;
+};
+
+/**
+ * Check if a card is allowed to be the final winning card under house rules
+ */
+export const canCheckupWithCard = (card: WhotCard, houseRules: HouseRules = DEFAULT_HOUSE_RULES): boolean => {
+    if ((card.value === 1 || card.value === 8) && !houseRules.allowCheckupWith1Or8) return false;
+    if (card.value === 20 && !houseRules.allowCheckupWith20) return false;
+    return true;
 };
 
 /**
@@ -75,13 +91,14 @@ export const shuffleDeck = (deck: WhotCard[], rng: () => number = Math.random): 
  */
 export const dealCards = (
     deck: WhotCard[],
-    playerCount: number
+    playerCount: number,
+    cardsPerPlayer: number = 5
 ): { hands: WhotCard[][]; remainingDeck: WhotCard[]; startCard: WhotCard } => {
     const hands: WhotCard[][] = Array.from({ length: playerCount }, () => []);
     let deckIndex = 0;
 
-    // Deal 5 cards to each player
-    for (let cardNum = 0; cardNum < 5; cardNum++) {
+    // Deal cardsPerPlayer cards to each player
+    for (let cardNum = 0; cardNum < cardsPerPlayer; cardNum++) {
         for (let player = 0; player < playerCount; player++) {
             hands[player].push(deck[deckIndex++]);
         }
@@ -132,11 +149,12 @@ export const getPlayableCards = (
     topCard: WhotCard,
     calledShape: WhotShape | null,
     pendingPicks: number,
-    pendingPickType: PendingPickType = pendingPicks === 3 ? 'PICK_THREE' : pendingPicks > 0 ? 'PICK_TWO' : 'NONE'
+    pendingPickType: PendingPickType = pendingPicks === 3 ? 'PICK_THREE' : pendingPicks > 0 ? 'PICK_TWO' : 'NONE',
+    houseRules: HouseRules = DEFAULT_HOUSE_RULES
 ): WhotCard[] => {
-    // Pick Two (2) cannot be defended
+    // Pick Two (2) defense if house rule allows it
     if (pendingPicks > 0 && pendingPickType === 'PICK_TWO') {
-        return [];
+        return houseRules.defendPickTwo ? hand.filter(card => card.value === 2) : [];
     }
 
     // Pick Three (5) can be defended/reduced 1-for-1 with any 5s in hand
@@ -188,12 +206,15 @@ export const canFollowInCombo = (
     calledShape: WhotShape | null,
     pendingPicks: number,
     pendingPickType: PendingPickType,
-    playerCount: number
+    playerCount: number,
+    houseRules: HouseRules = DEFAULT_HOUSE_RULES
 ): boolean => {
     if (comboSoFar.some(c => c.id === nextCard.id)) return false;
 
     if (comboSoFar.length === 0) {
-        if (pendingPicks > 0 && pendingPickType === 'PICK_TWO') return false;
+        if (pendingPicks > 0 && pendingPickType === 'PICK_TWO') {
+            return houseRules.defendPickTwo && nextCard.value === 2;
+        }
         if (pendingPicks > 0 && pendingPickType === 'PICK_THREE') return nextCard.value === 5;
         return canPlayCard(nextCard, topCard, calledShape);
     }
@@ -202,6 +223,11 @@ export const canFollowInCombo = (
 
     // Whot (20) is strictly a combo finisher
     if (prevCard.value === 20) return false;
+
+    // Defending Pick Two: can only chain more 2s
+    if (pendingPicks > 0 && pendingPickType === 'PICK_TWO' && houseRules.defendPickTwo) {
+        return nextCard.value === 2;
+    }
 
     // Defending Pick Three: can only chain more 5s
     if (pendingPicks > 0 && pendingPickType === 'PICK_THREE') {
@@ -236,14 +262,15 @@ export const getNextPlayableInCombo = (
     calledShape: WhotShape | null,
     pendingPicks: number,
     pendingPickType: PendingPickType,
-    playerCount: number
+    playerCount: number,
+    houseRules: HouseRules = DEFAULT_HOUSE_RULES
 ): WhotCard[] => {
     if (comboSoFar.length === 0) {
-        return getPlayableCards(hand, topCard, calledShape, pendingPicks, pendingPickType);
+        return getPlayableCards(hand, topCard, calledShape, pendingPicks, pendingPickType, houseRules);
     }
 
     return hand.filter(card =>
-        canFollowInCombo(comboSoFar, card, topCard, calledShape, pendingPicks, pendingPickType, playerCount)
+        canFollowInCombo(comboSoFar, card, topCard, calledShape, pendingPicks, pendingPickType, playerCount, houseRules)
     );
 };
 
@@ -282,14 +309,20 @@ export const initializeGame = (
     playerCount: number,
     humanPlayerName: string = 'You',
     startingPlayerIndex?: number,
-    customSeed?: number
+    customSeed?: number,
+    houseRules: HouseRules = DEFAULT_HOUSE_RULES,
+    customAiNames?: string[],
+    startingCards?: number
 ): WhotGameState => {
     const seed = customSeed !== undefined ? customSeed : Math.floor(Math.random() * 0xffffffff);
     const rng = createRng(seed);
-    const deck = shuffleDeck(createDeck(), rng);
-    const { hands, remainingDeck, startCard } = dealCards(deck, playerCount);
+    const deck = shuffleDeck(createDeck(houseRules), rng);
+    const cardsPerPlayer = startingCards ?? (playerCount === 2 ? 7 : 5);
+    const { hands, remainingDeck, startCard } = dealCards(deck, playerCount, cardsPerPlayer);
 
-    const aiNames = ['Chinedu', 'Amaka', 'Emeka', 'Ngozi', 'Tunde'];
+    const aiNames = customAiNames && customAiNames.length >= playerCount - 1
+        ? customAiNames
+        : ['Sadiq', 'Amaka', 'Tunde', 'Amina', 'Chinedu'];
 
     const players: WhotPlayer[] = hands.map((hand, i) => ({
         id: i,
@@ -315,7 +348,7 @@ export const initializeGame = (
 
     const dealStartDelay = 650;
     let dealStep = 0;
-    for (let round = 0; round < 5; round++) {
+    for (let round = 0; round < cardsPerPlayer; round++) {
         for (let offset = 0; offset < playerCount; offset++) {
             const targetPlayer = (firstIndex + offset) % playerCount;
             introEvents.push({
@@ -355,6 +388,7 @@ export const initializeGame = (
         lastAnimationEvents: introEvents,
         aiLogs: [],
         seed,
+        houseRules,
     };
 
     // Apply startCard's effect to the starting player
@@ -613,6 +647,36 @@ export const playCombo = (
                 ? `${player.name} dropped a ${cards.length}-card winning combo!`
                 : `${player.name} played ${cards[0].shape} ${cards[0].value} and won!`,
         };
+    }
+
+    // Handle Pick Two defense / counter-stacking (when house rule allows)
+    if (state.pendingPicks > 0 && state.pendingPickType === 'PICK_TWO' && state.houseRules.defendPickTwo) {
+        const twosNeeded = Math.ceil(state.pendingPicks / 2);
+        const twosPlayed = cards.filter(c => c.value === 2).length;
+        const netTwos = twosPlayed - twosNeeded;
+
+        if (netTwos < 0) {
+            const remainingDraw = Math.abs(netTwos) * 2;
+            newState = applyImmediateDraw(newState, playerIndex, remainingDraw, baseFollowDelay);
+            newState.pendingPicks = 0;
+            newState.pendingPickType = 'NONE';
+            newState.message = `${player.name} blocked ${twosPlayed * 2} and drew ${remainingDraw}!`;
+            newState.lastAction = `${player.name} partially defended Pick ${state.pendingPicks} (drew ${remainingDraw})`;
+        } else if (netTwos === 0) {
+            newState.pendingPicks = 0;
+            newState.pendingPickType = 'NONE';
+            newState.message = `${player.name} defended the Pick ${state.pendingPicks}!`;
+            newState.lastAction = `${player.name} defended Pick ${state.pendingPicks} with ${twosPlayed}×2`;
+        } else {
+            const passedPicks = netTwos * 2;
+            newState.pendingPicks = passedPicks;
+            newState.pendingPickType = 'PICK_TWO';
+            newState.message = `${player.name} defended & passed Pick ${passedPicks}! Next player must pick ${passedPicks} or defend with ${netTwos}×2.`;
+            newState.lastAction = `${player.name} stacked Pick ${passedPicks}`;
+        }
+
+        newState.currentPlayerIndex = getNextPlayerIndex(state);
+        return newState;
     }
 
     // Handle Pick Three defense / counter-stacking
@@ -876,6 +940,7 @@ const generateValidCombos = (
     pendingPicks: number,
     pendingPickType: PendingPickType,
     playerCount: number,
+    houseRules: HouseRules = DEFAULT_HOUSE_RULES,
     maxCombos: number = 250
 ): { combos: WhotCard[][]; hitCap: boolean } => {
     const combos: WhotCard[][] = [];
@@ -890,11 +955,14 @@ const generateValidCombos = (
 
         if (currentCombo.length > 0 && isComboReadyToPlay(currentCombo, pendingPicks, pendingPickType)) {
             const last = currentCombo[currentCombo.length - 1];
-            const prefixIds = currentCombo.slice(0, -1).map(c => c.id).sort().join(',');
-            const key = `${prefixIds}|${last.id}`;
-            if (!seenKeys.has(key)) {
-                seenKeys.add(key);
-                combos.push(currentCombo);
+            const isWinningDrop = remaining.length === 0;
+            if (!isWinningDrop || canCheckupWithCard(last, houseRules)) {
+                const prefixIds = currentCombo.slice(0, -1).map(c => c.id).sort().join(',');
+                const key = `${prefixIds}|${last.id}`;
+                if (!seenKeys.has(key)) {
+                    seenKeys.add(key);
+                    combos.push(currentCombo);
+                }
             }
         }
 
@@ -905,7 +973,8 @@ const generateValidCombos = (
             calledShape,
             pendingPicks,
             pendingPickType,
-            playerCount
+            playerCount,
+            houseRules
         );
 
         for (const nextCard of nextOptions) {
@@ -931,7 +1000,8 @@ const hasOneDropWin = (
     remainingHand: WhotCard[],
     newTopCard: WhotCard,
     newCalledShape: WhotShape | null,
-    playerCount: number
+    playerCount: number,
+    houseRules: HouseRules = DEFAULT_HOUSE_RULES
 ): boolean => {
     if (remainingHand.length === 0) return false;
     let found = false;
@@ -942,7 +1012,10 @@ const hasOneDropWin = (
         steps++;
 
         if (remaining.length === 0) {
-            found = true;
+            const last = currentCombo[currentCombo.length - 1];
+            if (last && canCheckupWithCard(last, houseRules)) {
+                found = true;
+            }
             return;
         }
 
@@ -953,7 +1026,8 @@ const hasOneDropWin = (
             newCalledShape,
             0,
             'NONE',
-            playerCount
+            playerCount,
+            houseRules
         );
 
         for (const nextCard of nextOptions) {
@@ -1060,7 +1134,7 @@ const scoreComboDetailed = (
 
     // 3. 2-Turn Checkmate Setup check on leftover hand
     const projectedShape = lastCard.shape === 'whot' ? chooseBestShape(remainingHand) : null;
-    if (remainingHand.length <= 6 && hasOneDropWin(remainingHand, lastCard, projectedShape, playerCount)) {
+    if (remainingHand.length <= 6 && hasOneDropWin(remainingHand, lastCard, projectedShape, playerCount, state.houseRules)) {
         const isGuaranteedWhotFinish = remainingHand.length === 1 && remainingHand[0].shape === 'whot';
         checkmate += isGuaranteedWhotFinish ? 150 : 120;
     }
@@ -1130,7 +1204,8 @@ export const getAIMove = (
         state.calledShape,
         state.pendingPicks,
         state.pendingPickType,
-        state.players.length
+        state.players.length,
+        state.houseRules
     );
 
     if (validCombos.length === 0) {

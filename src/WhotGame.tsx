@@ -7,6 +7,8 @@ import {
     WhotGameState,
     AnimationEvent,
     SHAPE_SYMBOLS,
+    HouseRules,
+    DEFAULT_HOUSE_RULES,
 } from './services/whotTypes';
 import {
     initializeGame,
@@ -14,6 +16,7 @@ import {
     playerDrawCards,
     getNextPlayableInCombo,
     isComboReadyToPlay,
+    canCheckupWithCard,
     executeAITurn,
 } from './services/whotLogic';
 
@@ -263,12 +266,32 @@ const AIPlayerSeat: React.FC<{
     );
 };
 
+const TRIBE_NAMES: [string, string][] = [
+    ['Sadiq', 'Amina'],   // Hausa (M, F)
+    ['Chinedu', 'Amaka'], // Igbo (M, F)
+    ['Tunde', 'Funke'],   // Yoruba (M, F)
+];
+
+const pickSessionAINames = (): string[] => {
+    const picked = TRIBE_NAMES.map(pair => pair[Math.random() < 0.5 ? 0 : 1]);
+    for (let i = picked.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [picked[i], picked[j]] = [picked[j], picked[i]];
+    }
+    return picked;
+};
+
 // ==================== MAIN GAME COMPONENT ====================
 const WhotGame: React.FC<WhotGameProps> = () => {
     // Setup & session state
     const [playerCount, setPlayerCount] = useState(2);
+    const [startingCards, setStartingCards] = useState(7);
+    const [playerName, setPlayerName] = useState('You');
+    const [houseRules, setHouseRules] = useState<HouseRules>(DEFAULT_HOUSE_RULES);
+    const [showHouseRules, setShowHouseRules] = useState(false);
     const [sessionScores, setSessionScores] = useState<Record<number, number>>({});
     const [lastWinnerIndex, setLastWinnerIndex] = useState<number | null>(null);
+    const [sessionAINames, setSessionAINames] = useState<string[]>(() => pickSessionAINames());
 
     // Game state
     const [gameState, setGameState] = useState<WhotGameState | null>(null);
@@ -400,10 +423,23 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     // ==================== GAME ACTIONS ====================
     const startGame = useCallback(() => {
         hasHandledEnd.current = false;
+        const isNewSession = !gameState || gameState.phase === 'setup';
+        const activeAINames = isNewSession ? pickSessionAINames() : sessionAINames;
+        if (isNewSession) {
+            setSessionAINames(activeAINames);
+        }
         const startingPlayerIndex = lastWinnerIndex !== null
             ? (lastWinnerIndex + 1) % playerCount
             : undefined;
-        const newGame = initializeGame(playerCount, 'You', startingPlayerIndex);
+        const newGame = initializeGame(
+            playerCount,
+            playerName.trim() || 'You',
+            startingPlayerIndex,
+            undefined,
+            houseRules,
+            activeAINames,
+            clampedStartingCards
+        );
         setComboQueue([]);
         setShowShapePicker(false);
         setAnimatedTopCard(null);
@@ -416,7 +452,15 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         setTimeout(() => {
             applyStateWithAnimation(newGame);
         }, 50);
-    }, [playerCount, lastWinnerIndex, applyStateWithAnimation]);
+    }, [gameState, sessionAINames, playerCount, playerName, houseRules, lastWinnerIndex, applyStateWithAnimation]);
+
+    const handleExitToLobby = useCallback(() => {
+        setGameState(null);
+        setComboQueue([]);
+        setShowShapePicker(false);
+        setAnimatedTopCard(null);
+        setIsProcessing(false);
+    }, []);
 
     const handleToggleComboCard = useCallback((card: WhotCard) => {
         if (!gameState || isProcessing || isAnimating) return;
@@ -437,12 +481,43 @@ const WhotGame: React.FC<WhotGameProps> = () => {
             gameState.calledShape,
             gameState.pendingPicks,
             gameState.pendingPickType,
-            gameState.players.length
+            gameState.players.length,
+            gameState.houseRules
         );
 
         if (!nextAllowed.some(c => c.id === card.id)) return;
+
+        // 1-tap auto-drop: if starting a play and no card can follow it, play immediately
+        if (comboQueue.length === 0) {
+            const followUps = getNextPlayableInCombo(
+                gameState.players[0].hand,
+                [card],
+                topCard,
+                gameState.calledShape,
+                gameState.pendingPicks,
+                gameState.pendingPickType,
+                gameState.players.length,
+                gameState.houseRules
+            );
+            if (followUps.length === 0) {
+                const isWinningDrop = gameState.players[0].hand.length === 1;
+                if (isWinningDrop && !canCheckupWithCard(card, gameState.houseRules)) {
+                    setComboQueue([card]);
+                    return;
+                }
+                if (card.value === 20 && !isWinningDrop) {
+                    setComboQueue([card]);
+                    setShowShapePicker(true);
+                    return;
+                }
+                const rawNext = playCombo(gameState, 0, [card]);
+                applyStateWithAnimation(rawNext);
+                return;
+            }
+        }
+
         setComboQueue(prev => [...prev, card]);
-    }, [gameState, comboQueue, isProcessing, isAnimating]);
+    }, [gameState, comboQueue, isProcessing, isAnimating, applyStateWithAnimation]);
 
     const handleClearCombo = useCallback(() => {
         setComboQueue([]);
@@ -660,44 +735,216 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         URL.revokeObjectURL(url);
     }, [gameState]);
 
+    const totalDeckSize = (49 + houseRules.whotCount) * houseRules.deckCount;
+    const maxStartingCards = playerCount === 2
+        ? Math.floor((totalDeckSize / 3) / 2)
+        : playerCount === 4 && houseRules.deckCount === 1
+            ? 7
+            : Math.floor((totalDeckSize / 2) / playerCount);
+    const clampedStartingCards = Math.max(3, Math.min(maxStartingCards, startingCards));
+
     // ==================== SETUP SCREEN ====================
     if (phase === 'setup' || !gameState) {
         return (
-            <div className="whot-setup">
-                <motion.h2
-                    initial={{ y: -30, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    className="whot-setup__title"
-                >
-                    <span className="whot-setup__brand">WHOT</span> Pro League
-                </motion.h2>
-                <p className="whot-setup__subtitle">Nigerian Card Game Classic</p>
-
-                {/* Player Count */}
-                <div className="whot-setup__section">
-                    <label className="whot-setup__label">Number of Players</label>
-                    <div className="whot-setup__grid whot-setup__grid--3">
-                        {[2, 3, 4].map(count => (
-                            <button
-                                key={count}
-                                onClick={() => setPlayerCount(count)}
-                                className={`whot-setup__btn ${playerCount === count ? 'whot-setup__btn--active' : ''}`}
-                            >
-                                {count}P
-                            </button>
-                        ))}
+            <div className="whot-lobby">
+                <div className="whot-lobby__table">
+                    {/* Left / Top: Masthead & Physical Deck */}
+                    <div className="whot-lobby__hero">
+                        <div className="whot-lobby__cards" aria-hidden="true">
+                            <img src="/assets/games/whot/card_back.png" alt="" className="whot-lobby__card whot-lobby__card--back" />
+                            <img src="/assets/games/whot/whot_20.png" alt="" className="whot-lobby__card whot-lobby__card--front" />
+                        </div>
+                        <div className="whot-lobby__masthead">
+                            <h1 className="whot-lobby__title">WHOT</h1>
+                            <div className="whot-lobby__symbols" aria-hidden="true">● ▲ ✚ ■ ★</div>
+                        </div>
                     </div>
+
+                    {/* Right / Middle: Cream Table Slip */}
+                    <div className="whot-lobby__slip">
+                        <div className="whot-lobby__slip-header">
+                            <span>TABLE SLIP</span>
+                            <span>{houseRules.deckCount === 2 ? '108 CARDS' : '54 CARDS'}</span>
+                        </div>
+
+                        <div className="whot-lobby__field">
+                            <label className="whot-lobby__label">PLAYERS</label>
+                            <div className="whot-lobby__pills">
+                                {[2, 3, 4].map(count => (
+                                    <button
+                                        key={count}
+                                        type="button"
+                                        onClick={() => {
+                                            setPlayerCount(count);
+                                            setStartingCards(count === 2 ? 7 : 5);
+                                        }}
+                                        className={`whot-lobby__pill ${playerCount === count ? 'whot-lobby__pill--active' : ''}`}
+                                    >
+                                        {count}P
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="whot-lobby__field">
+                            <div className="whot-lobby__stepper-row">
+                                <label className="whot-lobby__label">STARTING CARDS</label>
+                                <div className="whot-lobby__stepper">
+                                    <button
+                                        type="button"
+                                        onClick={() => setStartingCards(Math.max(3, clampedStartingCards - 1))}
+                                        disabled={clampedStartingCards <= 3}
+                                        className="whot-lobby__step-btn"
+                                    >
+                                        −
+                                    </button>
+                                    <span className="whot-lobby__step-val">{clampedStartingCards}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setStartingCards(Math.min(maxStartingCards, clampedStartingCards + 1))}
+                                        disabled={clampedStartingCards >= maxStartingCards}
+                                        className="whot-lobby__step-btn"
+                                    >
+                                        +
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="whot-lobby__field">
+                            <label className="whot-lobby__label" htmlFor="whot-player-name">YOUR NAME</label>
+                            <input
+                                id="whot-player-name"
+                                type="text"
+                                maxLength={14}
+                                value={playerName}
+                                onChange={e => setPlayerName(e.target.value)}
+                                placeholder="You"
+                                className="whot-lobby__input"
+                            />
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => setShowHouseRules(true)}
+                            className="whot-lobby__rules-btn"
+                        >
+                            <span>HOUSE RULES</span>
+                            <span className="whot-lobby__rules-badge">
+                                {[
+                                    houseRules.defendPickTwo ? 'Defend 2' : null,
+                                    !houseRules.allowCheckupWith1Or8 ? 'No 1/8 Win' : null,
+                                    !houseRules.allowCheckupWith20 ? 'No 20 Win' : null,
+                                    houseRules.whotCount !== 5 ? `${houseRules.whotCount}×20` : null,
+                                    houseRules.deckCount === 2 ? '2 Decks' : null,
+                                ].filter(Boolean).join(' · ') || 'Standard'}
+                            </span>
+                        </button>
+                    </div>
+
+                    {/* Bottom (Thumb Zone): Deal Cards */}
+                    <motion.button
+                        whileTap={{ scale: 0.97 }}
+                        onClick={startGame}
+                        className="whot-lobby__deal"
+                    >
+                        DEAL CARDS
+                    </motion.button>
                 </div>
 
-                {/* Start */}
-                <motion.button
-                    whileHover={{ scale: 1.03 }}
-                    whileTap={{ scale: 0.97 }}
-                    onClick={startGame}
-                    className="whot-setup__start"
-                >
-                    Start Session
-                </motion.button>
+                {/* House Rules Bottom Sheet */}
+                <AnimatePresence>
+                    {showHouseRules && (
+                        <motion.div
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            className="whot-sheet-backdrop"
+                            onClick={() => setShowHouseRules(false)}
+                        >
+                            <motion.div
+                                initial={{ y: '100%' }}
+                                animate={{ y: 0 }}
+                                exit={{ y: '100%' }}
+                                transition={{ type: 'spring', damping: 28, stiffness: 300 }}
+                                className="whot-sheet"
+                                onClick={e => e.stopPropagation()}
+                            >
+                                <div className="whot-sheet__header">
+                                    <span>HOUSE RULES</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowHouseRules(false)}
+                                        className="whot-sheet__done"
+                                    >
+                                        DONE
+                                    </button>
+                                </div>
+
+                                <div className="whot-sheet__body">
+                                    <label className="whot-sheet__row">
+                                        <span>Defend Pick 2 with a 2</span>
+                                        <input
+                                            type="checkbox"
+                                            checked={houseRules.defendPickTwo}
+                                            onChange={e => setHouseRules(r => ({ ...r, defendPickTwo: e.target.checked }))}
+                                        />
+                                    </label>
+
+                                    <label className="whot-sheet__row">
+                                        <span>Check-up with 1 or 8</span>
+                                        <input
+                                            type="checkbox"
+                                            checked={houseRules.allowCheckupWith1Or8}
+                                            onChange={e => setHouseRules(r => ({ ...r, allowCheckupWith1Or8: e.target.checked }))}
+                                        />
+                                    </label>
+
+                                    <label className="whot-sheet__row">
+                                        <span>Check-up with 20 (Whot)</span>
+                                        <input
+                                            type="checkbox"
+                                            checked={houseRules.allowCheckupWith20}
+                                            onChange={e => setHouseRules(r => ({ ...r, allowCheckupWith20: e.target.checked }))}
+                                        />
+                                    </label>
+
+                                    <div className="whot-sheet__group">
+                                        <span className="whot-lobby__label">WHOT (20) CARDS PER DECK</span>
+                                        <div className="whot-lobby__pills">
+                                            {[0, 2, 5].map(n => (
+                                                <button
+                                                    key={n}
+                                                    type="button"
+                                                    onClick={() => setHouseRules(r => ({ ...r, whotCount: n }))}
+                                                    className={`whot-lobby__pill ${houseRules.whotCount === n ? 'whot-lobby__pill--active' : ''}`}
+                                                >
+                                                    {n}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="whot-sheet__group">
+                                        <span className="whot-lobby__label">DECKS</span>
+                                        <div className="whot-lobby__pills whot-lobby__pills--2">
+                                            {([1, 2] as const).map(d => (
+                                                <button
+                                                    key={d}
+                                                    type="button"
+                                                    onClick={() => setHouseRules(r => ({ ...r, deckCount: d }))}
+                                                    className={`whot-lobby__pill ${houseRules.deckCount === d ? 'whot-lobby__pill--active' : ''}`}
+                                                >
+                                                    {d} {d === 1 ? 'Deck' : 'Decks'}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+                            </motion.div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
             </div>
         );
     }
@@ -714,10 +961,13 @@ const WhotGame: React.FC<WhotGameProps> = () => {
             gameState.calledShape,
             gameState.pendingPicks,
             gameState.pendingPickType,
-            gameState.players.length
+            gameState.players.length,
+            gameState.houseRules
         )
         : [];
-    const comboReady = isComboReadyToPlay(comboQueue, gameState.pendingPicks, gameState.pendingPickType);
+    const isWinningCombo = comboQueue.length > 0 && comboQueue.length === humanPlayer.hand.length;
+    const comboCheckupAllowed = !isWinningCombo || canCheckupWithCard(comboQueue[comboQueue.length - 1], gameState.houseRules);
+    const comboReady = isComboReadyToPlay(comboQueue, gameState.pendingPicks, gameState.pendingPickType) && comboCheckupAllowed;
     const fivesNeeded = gameState.pendingPickType === 'PICK_THREE' ? Math.ceil(gameState.pendingPicks / 3) : 0;
     const aiPlayers = gameState.players.slice(1);
     const humanLastCard = humanPlayer.hand.length === 1;
@@ -732,7 +982,13 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     };
 
     const handCards = humanPlayer.hand.filter(c => !comboQueue.some(q => q.id === c.id));
-    const handOverlap = handCards.length <= 5 ? -6 : handCards.length <= 8 ? -12 : -16;
+    const handOverlap = handCards.length <= 5 ? -6 : handCards.length === 6 ? -12 : -20;
+    const splitHandRows = handCards.length >= 7
+        ? [
+            handCards.slice(0, Math.ceil(handCards.length / 2)),
+            handCards.slice(Math.ceil(handCards.length / 2)),
+        ]
+        : [handCards];
 
     return (
         <div
@@ -740,6 +996,16 @@ const WhotGame: React.FC<WhotGameProps> = () => {
             ref={tableRef}
             style={{ position: 'relative' }}
         >
+            {/* Exit to Lobby button */}
+            <button
+                type="button"
+                onClick={handleExitToLobby}
+                className="whot-exit-btn"
+                title="Back to Lobby"
+            >
+                ← Lobby
+            </button>
+
             {/* Flying card animations - moved here to fly OVER the whole table */}
             <AnimatePresence>
                 {flyingEvents.map((event, i) => (
@@ -880,28 +1146,63 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                     )}
                 </div>
 
-                {/* Dedicated Combo Staging Row - zero overlap so order badges are always clear */}
+                {/* Action buttons - always visible above the hand */}
+                <div className="whot-actions">
+                    {isHumanTurn && !isAnimating ? (
+                        comboQueue.length > 0 ? (
+                            <>
+                                <button
+                                    onClick={handlePlayQueuedCombo}
+                                    disabled={!comboReady}
+                                    className={`whot-actions__btn whot-actions__btn--play ${!comboReady ? 'whot-actions__btn--disabled' : ''}`}
+                                >
+                                    {comboQueue.length === 1
+                                        ? 'Play Card'
+                                        : `Drop Combo (${comboQueue.length})`}
+                                </button>
+                                <button
+                                    onClick={handleClearCombo}
+                                    className="whot-actions__btn whot-actions__btn--clear"
+                                >
+                                    Clear
+                                </button>
+                            </>
+                        ) : gameState.pendingPicks > 0 ? (
+                            <button onClick={handleDrawCard} className="whot-actions__btn whot-actions__btn--danger">
+                                Pick {gameState.pendingPicks} Cards
+                            </button>
+                        ) : (
+                            <button onClick={handleDrawCard} className="whot-actions__btn whot-actions__btn--draw">
+                                Draw Card
+                            </button>
+                        )
+                    ) : (
+                        <div className="whot-actions__spacer" />
+                    )}
+                </div>
+
+                {/* Dedicated Combo Staging Row - compact, zero overlap */}
                 <AnimatePresence>
                     {comboQueue.length > 0 && (
                         <motion.div
-                            initial={{ opacity: 0, y: 12, scale: 0.95 }}
-                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: 8, scale: 0.95 }}
-                            transition={{ duration: 0.2 }}
+                            initial={{ opacity: 0, scale: 0.96 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.96 }}
+                            transition={{ duration: 0.18 }}
                             className="whot-combo-staging"
                         >
-                            <div className="whot-combo-staging__label">
-                                Combo ({comboQueue.length}) — tap a card to return
-                            </div>
+                            <span className="whot-combo-staging__label">
+                                Combo ({comboQueue.length})
+                            </span>
                             <div className="whot-combo-staging__cards">
                                 {comboQueue.map((card, comboIndex) => (
                                     <motion.div
                                         key={`staged-${card.id}`}
                                         layout
-                                        initial={{ opacity: 0, scale: 0.7, y: 20 }}
-                                        animate={{ opacity: 1, scale: 1, y: 0 }}
-                                        exit={{ opacity: 0, scale: 0.7, y: 20 }}
-                                        transition={{ duration: 0.2 }}
+                                        initial={{ opacity: 0, scale: 0.7 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        exit={{ opacity: 0, scale: 0.7 }}
+                                        transition={{ duration: 0.18 }}
                                         className="whot-combo-staging__slot"
                                     >
                                         <Card
@@ -910,6 +1211,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                                             isSelected={true}
                                             comboOrder={comboIndex + 1}
                                             onClick={() => handleToggleComboCard(card)}
+                                            small={true}
                                             index={comboIndex}
                                         />
                                     </motion.div>
@@ -919,78 +1221,41 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                     )}
                 </AnimatePresence>
 
-                {/* Card hand - clip-free & scroll-safe */}
-                <div className={`whot-human-hand ${handCards.length >= 7 ? 'whot-human-hand--wrapped' : ''}`}>
-                    <div className="whot-human-hand__inner">
-                        <AnimatePresence>
-                            {handCards.map((card, index) => {
-                                return (
-                                    <motion.div
-                                        key={card.id}
-                                        layout
-                                        initial={{ opacity: 0, y: 60, scale: 0.5 }}
-                                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                                        exit={{ opacity: 0, scale: 0.3, y: -80 }}
-                                        transition={{ duration: 0.3, delay: index * 0.02 }}
-                                        className="whot-human-hand__slot"
-                                        style={{
-                                            zIndex: index,
-                                            marginLeft: index === 0 ? 0 : handOverlap,
-                                        }}
-                                    >
-                                        <Card
-                                            card={card}
-                                            isPlayable={playableCards.some(c => c.id === card.id)}
-                                            isSelected={false}
-                                            onClick={() => handleToggleComboCard(card)}
-                                            index={index}
-                                        />
-                                    </motion.div>
-                                );
-                            })}
-                        </AnimatePresence>
-                    </div>
+                {/* Card hand - max 2 individually swipeable rows on mobile */}
+                <div className={`whot-human-hand ${handCards.length >= 7 ? 'whot-human-hand--two-rows' : ''}`}>
+                    {splitHandRows.map((rowCards, rowIdx) => (
+                        <div key={rowIdx} className="whot-human-hand__row">
+                            <div className="whot-human-hand__inner">
+                                <AnimatePresence>
+                                    {rowCards.map((card, index) => (
+                                        <motion.div
+                                            key={card.id}
+                                            layout
+                                            initial={{ opacity: 0, y: 60, scale: 0.5 }}
+                                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                                            exit={{ opacity: 0, scale: 0.3, y: -80 }}
+                                            transition={{ duration: 0.3, delay: index * 0.02 }}
+                                            className="whot-human-hand__slot"
+                                            style={{
+                                                zIndex: index,
+                                                marginLeft: index === 0 ? 0 : handOverlap,
+                                            }}
+                                        >
+                                            <Card
+                                                card={card}
+                                                isPlayable={playableCards.some(c => c.id === card.id)}
+                                                isSelected={false}
+                                                onClick={() => handleToggleComboCard(card)}
+                                                index={index}
+                                            />
+                                        </motion.div>
+                                    ))}
+                                </AnimatePresence>
+                            </div>
+                        </div>
+                    ))}
                 </div>
 
-                {/* Action buttons */}
-                <AnimatePresence>
-                    {isHumanTurn && !isAnimating && (
-                        <motion.div
-                            initial={{ opacity: 0, y: 10 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            exit={{ opacity: 0, y: 10 }}
-                            className="whot-actions"
-                        >
-                            {comboQueue.length > 0 ? (
-                                <>
-                                    <button
-                                        onClick={handlePlayQueuedCombo}
-                                        disabled={!comboReady}
-                                        className={`whot-actions__btn whot-actions__btn--play ${!comboReady ? 'whot-actions__btn--disabled' : ''}`}
-                                    >
-                                        {comboQueue.length === 1
-                                            ? 'Play Card'
-                                            : `Drop Combo (${comboQueue.length})`}
-                                    </button>
-                                    <button
-                                        onClick={handleClearCombo}
-                                        className="whot-actions__btn whot-actions__btn--clear"
-                                    >
-                                        Clear
-                                    </button>
-                                </>
-                            ) : gameState.pendingPicks > 0 ? (
-                                <button onClick={handleDrawCard} className="whot-actions__btn whot-actions__btn--danger">
-                                    Pick {gameState.pendingPicks} Cards
-                                </button>
-                            ) : (
-                                <button onClick={handleDrawCard} className="whot-actions__btn whot-actions__btn--draw">
-                                    Draw Card
-                                </button>
-                            )}
-                        </motion.div>
-                    )}
-                </AnimatePresence>
             </div>
 
             {/* ===== GAME OVER OVERLAY ===== */}
@@ -1027,7 +1292,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                                     Export .JSON
                                 </button>
                                 <button onClick={resetGame} className="whot-gameover-card__btn whot-gameover-card__btn--settings">
-                                    Settings
+                                    Lobby
                                 </button>
                             </div>
                         </motion.div>
