@@ -36,6 +36,7 @@ export class WhotRoom {
     private gameState: WhotGameState | null = null;
     private houseRules: HouseRules = DEFAULT_HOUSE_RULES;
     private startingCards: number = 5;
+    private moveSeq: number = 0;
 
     constructor(state: DurableObjectState) {
         this.state = state;
@@ -124,10 +125,12 @@ export class WhotRoom {
 
         if (msg.type === 'PLAY_COMBO') {
             this.gameState = playCombo(this.gameState, player.seatIndex, msg.cards, msg.calledShape);
+            this.moveSeq++;
             this.broadcastGameState();
         } else if (msg.type === 'DRAW') {
             const count = this.gameState.pendingPicks > 0 ? this.gameState.pendingPicks : 1;
             this.gameState = playerDrawCards(this.gameState, player.seatIndex, count);
+            this.moveSeq++;
             this.broadcastGameState();
         }
     }
@@ -151,6 +154,7 @@ export class WhotRoom {
             isHuman: true,
         }));
         this.gameState = raw;
+        this.moveSeq++;
         this.broadcastGameState();
     }
 
@@ -170,6 +174,7 @@ export class WhotRoom {
         const mySeat = this.players.find(p => p.id === playerId)?.seatIndex ?? -1;
         return {
             ...this.gameState,
+            moveSeq: this.moveSeq,
             players: this.gameState.players.map((p, idx) => ({
                 ...p,
                 isHuman: idx === mySeat,

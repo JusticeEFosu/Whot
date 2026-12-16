@@ -302,13 +302,24 @@ const pickSessionAINames = (): string[] => {
     return picked;
 };
 
+const getCookieName = (): string => {
+    if (typeof document === 'undefined') return '';
+    const match = document.cookie.match(/(?:^|;\s*)whot_player_name=([^;]*)/);
+    return match ? decodeURIComponent(match[1]) : '';
+};
+
+const setCookieName = (name: string) => {
+    if (typeof document === 'undefined') return;
+    document.cookie = `whot_player_name=${encodeURIComponent(name)}; path=/; max-age=31536000; SameSite=Lax`;
+};
+
 // ==================== MAIN GAME COMPONENT ====================
 const WhotGame: React.FC<WhotGameProps> = () => {
     // Setup & session state
     const [playerCount, setPlayerCount] = useState(2);
     const [aiDifficulty, setAiDifficulty] = useState<AIDifficulty>('medium');
     const [startingCards, setStartingCards] = useState(7);
-    const [playerName, setPlayerName] = useState('You');
+    const [playerName, setPlayerName] = useState<string>(() => getCookieName());
     const [houseRules, setHouseRules] = useState<HouseRules>(DEFAULT_HOUSE_RULES);
     const [showHouseRules, setShowHouseRules] = useState(false);
     const [sessionScores, setSessionScores] = useState<Record<number, number>>({});
@@ -322,6 +333,11 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const [hostId, setHostId] = useState<string | null>(null);
     const [connectionStatus, setConnectionStatus] = useState<'idle' | 'connecting' | 'connected' | 'closed' | 'error'>('idle');
     const mpClientRef = useRef<WhotMultiplayerClient | null>(null);
+    const lastMoveSeqRef = useRef<number>(-1);
+
+    useEffect(() => {
+        setCookieName(playerName);
+    }, [playerName]);
 
     // Game state
     const [gameState, setGameState] = useState<WhotGameState | null>(null);
@@ -473,6 +489,10 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                     setRoomPlayers(msg.players);
                     setHostId(msg.hostId);
                 } else if (msg.type === 'GAME_STATE') {
+                    if (msg.state.moveSeq !== undefined && msg.state.moveSeq === lastMoveSeqRef.current) {
+                        return;
+                    }
+                    lastMoveSeqRef.current = msg.state.moveSeq ?? -1;
                     hasHandledEnd.current = false;
                     setComboQueue([]);
                     setShowShapePicker(false);
@@ -495,6 +515,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
 
     const handleLeaveRoom = useCallback(() => {
         mpClientRef.current?.disconnect();
+        lastMoveSeqRef.current = -1;
         setRoomPlayers([]);
         setHostId(null);
         setConnectionStatus('idle');

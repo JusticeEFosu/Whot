@@ -223,7 +223,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                             maxLength={14}
                             value={playerName}
                             onChange={e => setPlayerName(e.target.value)}
-                            placeholder="You"
+                            placeholder="Enter your name"
                             className="whot-lobby__input"
                         />
                     </div>

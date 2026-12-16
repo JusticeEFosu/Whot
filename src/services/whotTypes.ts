@@ -105,6 +105,7 @@ export interface WhotGameState {
     seed: number; // RNG seed for reproducible matches
     houseRules: HouseRules; // Active house rules for this match
     aiDifficulty?: AIDifficulty; // AI difficulty level (defaults to 'medium')
+    moveSeq?: number; // Monotonic move counter for online deduplication
 }
 
 export type WhotActionType =
