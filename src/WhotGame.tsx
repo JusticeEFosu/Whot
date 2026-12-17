@@ -22,6 +22,7 @@ import {
     executeAITurn,
 } from './services/whotLogic';
 import { WhotMultiplayerClient, RoomPlayerInfo, getSavedRoomCode, clearSavedRoomCode } from './services/whotMultiplayer';
+import { whotSound } from './services/whotSound';
 
 const rotateStateForSeat = (state: WhotGameState, mySeat: number): WhotGameState => {
     const n = state.players.length;
@@ -335,6 +336,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const mpClientRef = useRef<WhotMultiplayerClient | null>(null);
     const lastMoveSeqRef = useRef<number>(-1);
     const [turnSecondsLeft, setTurnSecondsLeft] = useState<number | null>(null);
+    const [isMuted, setIsMuted] = useState<boolean>(() => whotSound.isMuted());
 
     useEffect(() => {
         setCookieName(playerName);
@@ -412,6 +414,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                 const landedCard = event.card;
                 const playIdx = playEvents.indexOf(event);
                 animTimersRef.current.push(window.setTimeout(() => {
+                    whotSound.playCardSnap();
                     setAnimatedTopCard(landedCard);
                     if (playEvents.length > 1) {
                         setComboStepCount(playIdx + 1);
@@ -522,6 +525,9 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                         return;
                     }
                     lastMoveSeqRef.current = msg.state.moveSeq ?? -1;
+                    if (msg.state.scores) {
+                        setSessionScores(msg.state.scores);
+                    }
                     hasHandledEnd.current = false;
                     setComboQueue([]);
                     setShowShapePicker(false);
@@ -851,16 +857,25 @@ const WhotGame: React.FC<WhotGameProps> = () => {
 
     // ==================== GAME OVER HANDLER ====================
     useEffect(() => {
+        if (gameState?.phase === 'playing' && gameState.currentPlayerIndex === 0 && !isAnimating) {
+            whotSound.playTurnChime();
+        }
+    }, [gameState?.phase, gameState?.currentPlayerIndex, isAnimating]);
+
+    useEffect(() => {
         if (gameState?.phase === 'game-over' && gameState.winner && !hasHandledEnd.current) {
             hasHandledEnd.current = true;
+            whotSound.playWinFanfare();
             const winnerId = gameState.winner.id;
             setLastWinnerIndex(winnerId);
-            setSessionScores(prev => ({
-                ...prev,
-                [winnerId]: (prev[winnerId] || 0) + 1,
-            }));
+            if (!isOnline) {
+                setSessionScores(prev => ({
+                    ...prev,
+                    [winnerId]: (prev[winnerId] || 0) + 1,
+                }));
+            }
         }
-    }, [gameState?.phase, gameState?.winner]);
+    }, [gameState?.phase, gameState?.winner, isOnline]);
 
     const resetGame = () => {
         setGameState(null);
@@ -1024,7 +1039,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
             ref={tableRef}
             style={{ position: 'relative' }}
         >
-            {/* Exit to Lobby button */}
+            {/* Exit to Lobby & Sound Toggle buttons */}
             <button
                 type="button"
                 onClick={handleExitToLobby}
@@ -1032,6 +1047,15 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                 title="Back to Lobby"
             >
                 ← Lobby
+            </button>
+            <button
+                type="button"
+                onClick={() => setIsMuted(whotSound.toggleMute())}
+                className="whot-exit-btn"
+                style={{ left: 'auto', right: 10 }}
+                title={isMuted ? 'Unmute sounds' : 'Mute sounds'}
+            >
+                {isMuted ? '🔇' : '🔊'}
             </button>
 
             {/* Flying card animations - moved here to fly OVER the whole table */}

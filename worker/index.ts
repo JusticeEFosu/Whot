@@ -48,6 +48,7 @@ export class WhotRoom {
     private turnDurationMs: number | null = null;
     private timeouts: Map<number, number> = new Map();
     private aiTakeover: Set<number> = new Set();
+    private scores: Record<number, number> = {};
 
     constructor(state: DurableObjectState) {
         this.state = state;
@@ -87,6 +88,7 @@ export class WhotRoom {
                 this.isPreparing = false;
                 this.players = [];
                 this.gameState = null;
+                this.scores = {};
                 return;
             }
             if (session && !this.gameState) {
@@ -187,6 +189,10 @@ export class WhotRoom {
             this.timeouts.set(player.seatIndex, 0);
             this.aiTakeover.delete(player.seatIndex);
             this.gameState = playCombo(this.gameState, player.seatIndex, msg.cards, msg.calledShape);
+            if (this.gameState.phase === 'game-over' && this.gameState.winner) {
+                const winId = this.gameState.winner.id;
+                this.scores[winId] = (this.scores[winId] ?? 0) + 1;
+            }
             this.moveSeq++;
             this.resetTurnTimer();
             this.broadcastGameState();
@@ -321,6 +327,7 @@ export class WhotRoom {
             moveSeq: this.moveSeq,
             turnDeadline: this.turnDeadline ?? undefined,
             turnDurationMs: this.turnDurationMs ?? undefined,
+            scores: this.scores,
             players: this.gameState.players.map((p, idx) => ({
                 ...p,
                 isHuman: idx === mySeat,

@@ -108,6 +108,7 @@ export interface WhotGameState {
     moveSeq?: number; // Monotonic move counter for online deduplication
     turnDeadline?: number; // Epoch ms when current online turn expires
     turnDurationMs?: number; // Duration in ms for current online turn (clock-skew safe)
+    scores?: Record<number, number>; // Online session rematch scores keyed by seatIndex
 }
 
 export type WhotActionType =
