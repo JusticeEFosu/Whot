@@ -334,6 +334,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const [connectionStatus, setConnectionStatus] = useState<'idle' | 'connecting' | 'connected' | 'closed' | 'error'>('idle');
     const mpClientRef = useRef<WhotMultiplayerClient | null>(null);
     const lastMoveSeqRef = useRef<number>(-1);
+    const [turnSecondsLeft, setTurnSecondsLeft] = useState<number | null>(null);
 
     useEffect(() => {
         setCookieName(playerName);
@@ -791,6 +792,20 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const aiTurnInProgress = useRef(false);
 
     useEffect(() => {
+        if (!isOnline || !gameState || gameState.phase !== 'playing' || !gameState.turnDeadline) {
+            setTurnSecondsLeft(null);
+            return;
+        }
+        const update = () => {
+            const left = Math.max(0, Math.ceil((gameState.turnDeadline! - Date.now()) / 1000));
+            setTurnSecondsLeft(left);
+        };
+        update();
+        const id = window.setInterval(update, 500);
+        return () => window.clearInterval(id);
+    }, [isOnline, gameState]);
+
+    useEffect(() => {
         if (isOnline || !gameState || gameState.phase !== 'playing' || isAnimating) return;
 
         if (gameState.currentPlayerIndex === 0) {
@@ -1130,6 +1145,11 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                     <div className={`whot-human-indicator ${isHumanTurn ? 'whot-human-indicator--active' : ''}`}>
                         You ({humanPlayer.hand.length}){humanWins > 0 ? ` • ★${humanWins}` : ''}
                     </div>
+                    {isOnline && turnSecondsLeft !== null && (
+                        <span className={`whot-turn-timer ${turnSecondsLeft <= 10 ? 'whot-turn-timer--urgent' : ''}`}>
+                            {turnSecondsLeft}s
+                        </span>
+                    )}
                     {humanLastCard && (
                         <motion.div
                             animate={{ scale: [1, 1.15, 1] }}
