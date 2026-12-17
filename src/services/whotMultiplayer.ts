@@ -23,14 +23,31 @@ export const getWsBaseUrl = (): string => {
     return envUrl || DEFAULT_WS_BASE;
 };
 
+const PLAYER_ID_KEY = 'whot_mp_player_id';
+const ROOM_CODE_KEY = 'whot_mp_room_code';
+
+export const getSavedRoomCode = (): string | null => {
+    if (typeof localStorage === 'undefined') return null;
+    return localStorage.getItem(ROOM_CODE_KEY);
+};
+
+export const clearSavedRoomCode = () => {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem(ROOM_CODE_KEY);
+};
+
 export class WhotMultiplayerClient {
     private ws: WebSocket | null = null;
     public readonly playerId: string;
 
     constructor(playerId?: string) {
-        this.playerId = playerId || (typeof crypto !== 'undefined' && crypto.randomUUID
+        const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(PLAYER_ID_KEY) : null;
+        this.playerId = playerId || stored || (typeof crypto !== 'undefined' && crypto.randomUUID
             ? crypto.randomUUID()
             : `p-${Math.random().toString(36).slice(2, 10)}`);
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(PLAYER_ID_KEY, this.playerId);
+        }
     }
 
     connect(
@@ -40,6 +57,9 @@ export class WhotMultiplayerClient {
         onStatus?: (status: 'connecting' | 'connected' | 'closed' | 'error') => void
     ) {
         this.disconnect();
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(ROOM_CODE_KEY, roomCode);
+        }
         onStatus?.('connecting');
         const url = `${getWsBaseUrl()}/room/${roomCode}`;
         const ws = new WebSocket(url);
@@ -87,6 +107,10 @@ export class WhotMultiplayerClient {
 
     ready() {
         this.send({ type: 'READY' });
+    }
+
+    takeOver() {
+        this.send({ type: 'TAKE_OVER' });
     }
 
     disconnect() {

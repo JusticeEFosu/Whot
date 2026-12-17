@@ -10,6 +10,7 @@ import {
     playCombo,
     playerDrawCards,
 } from '../src/services/whotEngine';
+import { executeAITurn } from '../src/services/whotAI';
 
 interface Env {
     WHOT_ROOM: DurableObjectNamespace;
@@ -26,6 +27,7 @@ type ClientMessage =
     | { type: 'JOIN'; playerId: string; name: string }
     | { type: 'START'; houseRules: HouseRules; startingCards: number }
     | { type: 'READY' }
+    | { type: 'TAKE_OVER' }
     | { type: 'PLAY_COMBO'; cards: WhotCard[]; calledShape?: WhotShape }
     | { type: 'DRAW' }
     | { type: 'PLAY_AGAIN' };
@@ -42,6 +44,8 @@ export class WhotRoom {
     private prepareTimer: ReturnType<typeof setTimeout> | null = null;
     private turnTimer: ReturnType<typeof setTimeout> | null = null;
     private turnDeadline: number | null = null;
+    private timeouts: Map<number, number> = new Map();
+    private aiTakeover: Set<number> = new Set();
 
     constructor(state: DurableObjectState) {
         this.state = state;
@@ -102,11 +106,20 @@ export class WhotRoom {
                     name: msg.name.trim() || `Player ${this.players.length + 1}`,
                     seatIndex: this.players.length,
                 });
+            } else if (existing && this.gameState) {
+                // Reconnecting player: hand control back from AI if taken over
+                if (this.aiTakeover.has(existing.seatIndex)) {
+                    this.aiTakeover.delete(existing.seatIndex);
+                    this.timeouts.set(existing.seatIndex, 0);
+                    this.gameState.players[existing.seatIndex].isAI = false;
+                    this.gameState.lastAction = `${existing.name} reconnected`;
+                    this.moveSeq++;
+                    this.broadcastGameState();
+                } else {
+                    this.sendGameStateTo(ws, session.playerId);
+                }
             }
             this.broadcastRoomState();
-            if (this.gameState) {
-                this.sendGameStateTo(ws, session.playerId);
-            }
             return;
         }
 
@@ -137,14 +150,33 @@ export class WhotRoom {
 
         if (!this.gameState || this.gameState.phase === 'game-over') return;
         const player = this.players.find(p => p.id === session.playerId);
-        if (!player || this.gameState.currentPlayerIndex !== player.seatIndex) return;
+        if (!player) return;
+
+        if (msg.type === 'TAKE_OVER') {
+            if (this.aiTakeover.has(player.seatIndex)) {
+                this.aiTakeover.delete(player.seatIndex);
+                this.timeouts.set(player.seatIndex, 0);
+                this.gameState.players[player.seatIndex].isAI = false;
+                this.gameState.lastAction = `${player.name} took back control`;
+                this.moveSeq++;
+                this.resetTurnTimer();
+                this.broadcastGameState();
+            }
+            return;
+        }
+
+        if (this.gameState.currentPlayerIndex !== player.seatIndex) return;
 
         if (msg.type === 'PLAY_COMBO') {
+            this.timeouts.set(player.seatIndex, 0);
+            this.aiTakeover.delete(player.seatIndex);
             this.gameState = playCombo(this.gameState, player.seatIndex, msg.cards, msg.calledShape);
             this.moveSeq++;
             this.resetTurnTimer();
             this.broadcastGameState();
         } else if (msg.type === 'DRAW') {
+            this.timeouts.set(player.seatIndex, 0);
+            this.aiTakeover.delete(player.seatIndex);
             const count = this.gameState.pendingPicks > 0 ? this.gameState.pendingPicks : 1;
             this.gameState = playerDrawCards(this.gameState, player.seatIndex, count);
             this.moveSeq++;
@@ -194,6 +226,8 @@ export class WhotRoom {
             isHuman: true,
         }));
         this.gameState = raw;
+        this.timeouts.clear();
+        this.aiTakeover.clear();
         this.moveSeq++;
         this.resetTurnTimer();
         this.broadcastGameState();
@@ -211,16 +245,41 @@ export class WhotRoom {
         this.clearTurnTimer();
         if (!this.gameState || this.gameState.phase !== 'playing') return;
 
-        this.turnDeadline = Date.now() + 60_000;
+        const currentSeat = this.gameState.currentPlayerIndex;
+        if (this.aiTakeover.has(currentSeat)) {
+            this.turnDeadline = Date.now() + 1_500;
+            this.turnTimer = setTimeout(() => {
+                if (!this.gameState || this.gameState.phase !== 'playing') return;
+                this.gameState = executeAITurn(this.gameState);
+                this.moveSeq++;
+                this.resetTurnTimer();
+                this.broadcastGameState();
+            }, 1_200);
+            return;
+        }
+
+        const durationMs = (this.timeouts.get(currentSeat) ?? 0) >= 1 ? 15_000 : 60_000;
+        this.turnDeadline = Date.now() + durationMs;
         this.turnTimer = setTimeout(() => {
             if (!this.gameState || this.gameState.phase !== 'playing') return;
             const seat = this.gameState.currentPlayerIndex;
-            const count = this.gameState.pendingPicks > 0 ? this.gameState.pendingPicks : 1;
-            this.gameState = playerDrawCards(this.gameState, seat, count);
+            const nextTimeouts = (this.timeouts.get(seat) ?? 0) + 1;
+            this.timeouts.set(seat, nextTimeouts);
+
+            if (nextTimeouts >= 2) {
+                this.aiTakeover.add(seat);
+                this.gameState.players[seat].isAI = true;
+                const pName = this.gameState.players[seat].name;
+                this.gameState = executeAITurn(this.gameState);
+                this.gameState.lastAction = `${pName} timed out — AI took over`;
+            } else {
+                const count = this.gameState.pendingPicks > 0 ? this.gameState.pendingPicks : 1;
+                this.gameState = playerDrawCards(this.gameState, seat, count);
+            }
             this.moveSeq++;
             this.resetTurnTimer();
             this.broadcastGameState();
-        }, 60_000);
+        }, durationMs);
     }
 
     private broadcastRoomState() {

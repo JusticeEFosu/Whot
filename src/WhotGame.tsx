@@ -21,7 +21,7 @@ import {
     canCheckupWithCard,
     executeAITurn,
 } from './services/whotLogic';
-import { WhotMultiplayerClient, RoomPlayerInfo } from './services/whotMultiplayer';
+import { WhotMultiplayerClient, RoomPlayerInfo, getSavedRoomCode, clearSavedRoomCode } from './services/whotMultiplayer';
 
 const rotateStateForSeat = (state: WhotGameState, mySeat: number): WhotGameState => {
     const n = state.players.length;
@@ -555,6 +555,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
 
     const handleLeaveRoom = useCallback(() => {
         mpClientRef.current?.disconnect();
+        clearSavedRoomCode();
         lastMoveSeqRef.current = -1;
         setRoomPlayers([]);
         setHostId(null);
@@ -606,6 +607,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     }, [gameState, sessionAINames, playerCount, aiDifficulty, playerName, houseRules, lastWinnerIndex, applyStateWithAnimation]);
 
     const handleExitToLobby = useCallback(() => {
+        clearSavedRoomCode();
         setGameState(null);
         setComboQueue([]);
         setShowShapePicker(false);
@@ -787,6 +789,21 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         setComboQueue([]);
         setShowShapePicker(false);
     }, [gameState, isProcessing, isAnimating, applyStateWithAnimation, appendHumanLog]);
+
+    useEffect(() => {
+        const saved = getSavedRoomCode();
+        if (saved && /^\d{4}$/.test(saved)) {
+            setIsOnline(true);
+            connectToRoom(saved);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
+        if (!isOnline || connectionStatus !== 'closed' || !roomCode) return;
+        const id = window.setTimeout(() => connectToRoom(roomCode), 2500);
+        return () => window.clearTimeout(id);
+    }, [isOnline, connectionStatus, roomCode, connectToRoom]);
 
     // ==================== AI TURN LOGIC ====================
     const aiTurnInProgress = useRef(false);
@@ -1163,7 +1180,14 @@ const WhotGame: React.FC<WhotGameProps> = () => {
 
                 {/* Action buttons - always visible above the hand */}
                 <div className="whot-actions">
-                    {isHumanTurn && !isAnimating ? (
+                    {isOnline && humanPlayer.isAI ? (
+                        <button
+                            onClick={() => mpClientRef.current?.takeOver()}
+                            className="whot-actions__btn whot-actions__btn--play"
+                        >
+                            Take Back Control
+                        </button>
+                    ) : isHumanTurn && !isAnimating ? (
                         comboQueue.length > 0 ? (
                             <>
                                 <button
@@ -1297,9 +1321,15 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                                 {gameState.players.map(p => `${p.name}: ${sessionScores[p.id] || 0}`).join(' • ')}
                             </p>
                             <div className="whot-gameover-card__actions">
-                                <button onClick={startGame} className="whot-gameover-card__btn whot-gameover-card__btn--play">
-                                    Play Again
-                                </button>
+                                {(!isOnline || (mpClientRef.current && hostId === mpClientRef.current.playerId)) ? (
+                                    <button onClick={startGame} className="whot-gameover-card__btn whot-gameover-card__btn--play">
+                                        Play Again
+                                    </button>
+                                ) : (
+                                    <button disabled className="whot-gameover-card__btn whot-gameover-card__btn--settings" style={{ opacity: 0.65 }}>
+                                        Waiting for host...
+                                    </button>
+                                )}
                                 <button onClick={() => exportAILog('txt')} className="whot-gameover-card__btn whot-gameover-card__btn--log">
                                     Export .TXT
                                 </button>
