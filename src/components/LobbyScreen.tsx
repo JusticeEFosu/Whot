@@ -197,24 +197,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         </div>
                     )}
 
-                    {!isOnline && (
-                        <div className="whot-lobby__field">
-                            <label className="whot-lobby__label">AI DIFFICULTY</label>
-                            <div className="whot-lobby__pills whot-lobby__pills--4">
-                                {(['easy', 'medium', 'hard', 'extreme'] as const).map(diff => (
-                                    <button
-                                        key={diff}
-                                        type="button"
-                                        onClick={() => setAiDifficulty(diff)}
-                                        className={`whot-lobby__pill ${aiDifficulty === diff ? 'whot-lobby__pill--active' : ''}`}
-                                    >
-                                        {diff.charAt(0).toUpperCase() + diff.slice(1)}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-
                     <div className="whot-lobby__field">
                         <label className="whot-lobby__label" htmlFor="whot-player-name">YOUR NAME</label>
                         <input
@@ -355,6 +337,24 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                                         ))}
                                     </div>
                                 </div>
+
+                                {!isOnline && (
+                                    <div className="whot-sheet__group">
+                                        <span className="whot-lobby__label">AI DIFFICULTY</span>
+                                        <div className="whot-lobby__pills whot-lobby__pills--4">
+                                            {(['easy', 'medium', 'hard', 'extreme'] as const).map(diff => (
+                                                <button
+                                                    key={diff}
+                                                    type="button"
+                                                    onClick={() => setAiDifficulty(diff)}
+                                                    className={`whot-lobby__pill ${aiDifficulty === diff ? 'whot-lobby__pill--active' : ''}`}
+                                                >
+                                                    {diff.charAt(0).toUpperCase() + diff.slice(1)}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         </motion.div>
                     </motion.div>
