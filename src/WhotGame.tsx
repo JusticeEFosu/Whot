@@ -809,18 +809,19 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const aiTurnInProgress = useRef(false);
 
     useEffect(() => {
-        if (!isOnline || !gameState || gameState.phase !== 'playing' || !gameState.turnDeadline) {
+        if (!isOnline || !gameState || gameState.phase !== 'playing' || !gameState.turnDurationMs) {
             setTurnSecondsLeft(null);
             return;
         }
+        const localDeadline = Date.now() + gameState.turnDurationMs;
         const update = () => {
-            const left = Math.max(0, Math.ceil((gameState.turnDeadline! - Date.now()) / 1000));
+            const left = Math.max(0, Math.ceil((localDeadline - Date.now()) / 1000));
             setTurnSecondsLeft(left);
         };
         update();
         const id = window.setInterval(update, 500);
         return () => window.clearInterval(id);
-    }, [isOnline, gameState]);
+    }, [isOnline, gameState?.moveSeq, gameState?.turnDurationMs, gameState?.phase]);
 
     useEffect(() => {
         if (isOnline || !gameState || gameState.phase !== 'playing' || isAnimating) return;
@@ -1160,7 +1161,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                 {/* Player indicator */}
                 <div className="whot-human-area__header">
                     <div className={`whot-human-indicator ${isHumanTurn ? 'whot-human-indicator--active' : ''}`}>
-                        You ({humanPlayer.hand.length}){humanWins > 0 ? ` • ★${humanWins}` : ''}
+                        {humanPlayer.name} ({humanPlayer.hand.length}){humanWins > 0 ? ` • ★${humanWins}` : ''}
                     </div>
                     {isOnline && turnSecondsLeft !== null && (
                         <span className={`whot-turn-timer ${turnSecondsLeft <= 10 ? 'whot-turn-timer--urgent' : ''}`}>

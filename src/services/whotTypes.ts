@@ -107,6 +107,7 @@ export interface WhotGameState {
     aiDifficulty?: AIDifficulty; // AI difficulty level (defaults to 'medium')
     moveSeq?: number; // Monotonic move counter for online deduplication
     turnDeadline?: number; // Epoch ms when current online turn expires
+    turnDurationMs?: number; // Duration in ms for current online turn (clock-skew safe)
 }
 
 export type WhotActionType =

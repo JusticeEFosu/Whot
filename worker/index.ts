@@ -45,6 +45,7 @@ export class WhotRoom {
     private isPreparing: boolean = false;
     private turnTimer: ReturnType<typeof setTimeout> | null = null;
     private turnDeadline: number | null = null;
+    private turnDurationMs: number | null = null;
     private timeouts: Map<number, number> = new Map();
     private aiTakeover: Set<number> = new Set();
 
@@ -220,7 +221,7 @@ export class WhotRoom {
         this.prepareTimer = setTimeout(() => {
             this.prepareTimer = null;
             this.startNewMatch();
-        }, 2000);
+        }, 4000);
     }
 
     private startNewMatch() {
@@ -264,6 +265,7 @@ export class WhotRoom {
 
         const currentSeat = this.gameState.currentPlayerIndex;
         if (this.aiTakeover.has(currentSeat)) {
+            this.turnDurationMs = 1_500;
             this.turnDeadline = Date.now() + 1_500;
             this.turnTimer = setTimeout(() => {
                 if (!this.gameState || this.gameState.phase !== 'playing') return;
@@ -276,6 +278,7 @@ export class WhotRoom {
         }
 
         const durationMs = (this.timeouts.get(currentSeat) ?? 0) >= 1 ? 15_000 : 60_000;
+        this.turnDurationMs = durationMs;
         this.turnDeadline = Date.now() + durationMs;
         this.turnTimer = setTimeout(() => {
             if (!this.gameState || this.gameState.phase !== 'playing') return;
@@ -317,6 +320,7 @@ export class WhotRoom {
             ...this.gameState,
             moveSeq: this.moveSeq,
             turnDeadline: this.turnDeadline ?? undefined,
+            turnDurationMs: this.turnDurationMs ?? undefined,
             players: this.gameState.players.map((p, idx) => ({
                 ...p,
                 isHuman: idx === mySeat,
