@@ -8,6 +8,7 @@ export interface RoomPlayerInfo {
 
 export type ServerMessage =
     | { type: 'ROOM_STATE'; players: RoomPlayerInfo[]; hostId: string | null }
+    | { type: 'PREPARE_MATCH'; players: RoomPlayerInfo[]; houseRules: HouseRules; mySeat: number }
     | { type: 'GAME_STATE'; state: WhotGameState; mySeat: number };
 
 const DEFAULT_WS_BASE =
@@ -82,6 +83,10 @@ export class WhotMultiplayerClient {
 
     playAgain() {
         this.send({ type: 'PLAY_AGAIN' });
+    }
+
+    ready() {
+        this.send({ type: 'READY' });
     }
 
     disconnect() {

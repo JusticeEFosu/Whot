@@ -317,7 +317,7 @@ const setCookieName = (name: string) => {
 const WhotGame: React.FC<WhotGameProps> = () => {
     // Setup & session state
     const [playerCount, setPlayerCount] = useState(2);
-    const [aiDifficulty, setAiDifficulty] = useState<AIDifficulty>('medium');
+    const [aiDifficulty, setAiDifficulty] = useState<AIDifficulty>('hard');
     const [startingCards, setStartingCards] = useState(7);
     const [playerName, setPlayerName] = useState<string>(() => getCookieName());
     const [houseRules, setHouseRules] = useState<HouseRules>(DEFAULT_HOUSE_RULES);
@@ -488,6 +488,34 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                 if (msg.type === 'ROOM_STATE') {
                     setRoomPlayers(msg.players);
                     setHostId(msg.hostId);
+                } else if (msg.type === 'PREPARE_MATCH') {
+                    hasHandledEnd.current = false;
+                    setComboQueue([]);
+                    setShowShapePicker(false);
+                    const n = msg.players.length;
+                    const rotatedPlayers = Array.from({ length: n }, (_, i) => {
+                        const p = msg.players[(msg.mySeat + i) % n];
+                        return { id: p.seatIndex, name: p.name, hand: [], isAI: false, isHuman: i === 0 };
+                    });
+                    setGameState({
+                        deck: [],
+                        discardPile: [{ id: 'placeholder', shape: 'whot', value: 20 }],
+                        players: rotatedPlayers,
+                        currentPlayerIndex: 0,
+                        direction: 1,
+                        pendingPicks: 0,
+                        pendingPickType: 'NONE',
+                        calledShape: null,
+                        phase: 'playing',
+                        message: 'Shuffling & dealing...',
+                        winner: null,
+                        lastAction: '',
+                        lastAnimationEvents: [],
+                        aiLogs: [],
+                        seed: 0,
+                        houseRules: msg.houseRules,
+                    });
+                    requestAnimationFrame(() => mpClientRef.current?.ready());
                 } else if (msg.type === 'GAME_STATE') {
                     if (msg.state.moveSeq !== undefined && msg.state.moveSeq === lastMoveSeqRef.current) {
                         return;

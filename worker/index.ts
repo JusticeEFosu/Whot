@@ -25,6 +25,7 @@ interface RoomPlayer {
 type ClientMessage =
     | { type: 'JOIN'; playerId: string; name: string }
     | { type: 'START'; houseRules: HouseRules; startingCards: number }
+    | { type: 'READY' }
     | { type: 'PLAY_COMBO'; cards: WhotCard[]; calledShape?: WhotShape }
     | { type: 'DRAW' }
     | { type: 'PLAY_AGAIN' };
@@ -37,6 +38,8 @@ export class WhotRoom {
     private houseRules: HouseRules = DEFAULT_HOUSE_RULES;
     private startingCards: number = 5;
     private moveSeq: number = 0;
+    private readyPlayers: Set<string> = new Set();
+    private prepareTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor(state: DurableObjectState) {
         this.state = state;
@@ -109,13 +112,23 @@ export class WhotRoom {
             if (this.players[0]?.id !== session.playerId) return; // Host only
             this.houseRules = msg.houseRules;
             this.startingCards = msg.startingCards;
-            this.startNewMatch();
+            this.prepareMatch();
             return;
         }
 
         if (msg.type === 'PLAY_AGAIN') {
             if (!this.gameState || this.players[0]?.id !== session.playerId) return;
-            this.startNewMatch();
+            this.prepareMatch();
+            return;
+        }
+
+        if (msg.type === 'READY') {
+            this.readyPlayers.add(session.playerId);
+            if (this.readyPlayers.size >= this.players.length && this.prepareTimer) {
+                clearTimeout(this.prepareTimer);
+                this.prepareTimer = null;
+                this.startNewMatch();
+            }
             return;
         }
 
@@ -133,6 +146,28 @@ export class WhotRoom {
             this.moveSeq++;
             this.broadcastGameState();
         }
+    }
+
+    private prepareMatch() {
+        this.readyPlayers.clear();
+        if (this.prepareTimer) {
+            clearTimeout(this.prepareTimer);
+        }
+        for (const [ws, session] of this.sessions.entries()) {
+            const mySeat = this.players.find(p => p.id === session.playerId)?.seatIndex ?? 0;
+            try {
+                ws.send(JSON.stringify({
+                    type: 'PREPARE_MATCH',
+                    players: this.players,
+                    houseRules: this.houseRules,
+                    mySeat,
+                }));
+            } catch { /* ignore */ }
+        }
+        this.prepareTimer = setTimeout(() => {
+            this.prepareTimer = null;
+            this.startNewMatch();
+        }, 2000);
     }
 
     private startNewMatch() {
