@@ -42,6 +42,7 @@ export class WhotRoom {
     private moveSeq: number = 0;
     private readyPlayers: Set<string> = new Set();
     private prepareTimer: ReturnType<typeof setTimeout> | null = null;
+    private isPreparing: boolean = false;
     private turnTimer: ReturnType<typeof setTimeout> | null = null;
     private turnDeadline: number | null = null;
     private timeouts: Map<number, number> = new Map();
@@ -78,6 +79,11 @@ export class WhotRoom {
             if (this.sessions.size === 0) {
                 // Everyone left: reset room so the 4-digit code is immediately fresh
                 this.clearTurnTimer();
+                if (this.prepareTimer) {
+                    clearTimeout(this.prepareTimer);
+                    this.prepareTimer = null;
+                }
+                this.isPreparing = false;
                 this.players = [];
                 this.gameState = null;
                 return;
@@ -106,6 +112,15 @@ export class WhotRoom {
                     name: msg.name.trim() || `Player ${this.players.length + 1}`,
                     seatIndex: this.players.length,
                 });
+            } else if (existing && this.isPreparing) {
+                try {
+                    ws.send(JSON.stringify({
+                        type: 'PREPARE_MATCH',
+                        players: this.players,
+                        houseRules: this.houseRules,
+                        mySeat: existing.seatIndex,
+                    }));
+                } catch { /* ignore */ }
             } else if (existing && this.gameState) {
                 // Reconnecting player: hand control back from AI if taken over
                 if (this.aiTakeover.has(existing.seatIndex)) {
@@ -124,7 +139,7 @@ export class WhotRoom {
         }
 
         if (msg.type === 'START') {
-            if (this.players.length < 2) return;
+            if (this.isPreparing || this.players.length < 2) return;
             if (this.players[0]?.id !== session.playerId) return; // Host only
             this.houseRules = msg.houseRules;
             this.startingCards = msg.startingCards;
@@ -133,7 +148,7 @@ export class WhotRoom {
         }
 
         if (msg.type === 'PLAY_AGAIN') {
-            if (!this.gameState || this.players[0]?.id !== session.playerId) return;
+            if (this.isPreparing || !this.gameState || this.players[0]?.id !== session.playerId) return;
             this.prepareMatch();
             return;
         }
@@ -186,6 +201,7 @@ export class WhotRoom {
     }
 
     private prepareMatch() {
+        this.isPreparing = true;
         this.readyPlayers.clear();
         if (this.prepareTimer) {
             clearTimeout(this.prepareTimer);
@@ -208,6 +224,7 @@ export class WhotRoom {
     }
 
     private startNewMatch() {
+        this.isPreparing = false;
         const names = this.players.map(p => p.name);
         const raw = initializeGame(
             this.players.length,
