@@ -2210,3 +2210,20 @@
     cursor: not-allowed;
     box-shadow: none;
 }
+
+/* ==================== ONLINE 60s TURN TIMER ==================== */
+.whot-turn-timer {
+    padding: 3px 9px;
+    border-radius: 8px;
+    border: 2px solid #1c1917;
+    background: #f5efe6;
+    color: #1c1917;
+    font-size: 11px;
+    font-weight: 900;
+    box-shadow: 2px 2px 0 #1c1917;
+}
+
+.whot-turn-timer--urgent {
+    background: #991b1b;
+    color: #f5efe6;
+}

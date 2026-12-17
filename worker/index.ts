@@ -40,6 +40,8 @@ export class WhotRoom {
     private moveSeq: number = 0;
     private readyPlayers: Set<string> = new Set();
     private prepareTimer: ReturnType<typeof setTimeout> | null = null;
+    private turnTimer: ReturnType<typeof setTimeout> | null = null;
+    private turnDeadline: number | null = null;
 
     constructor(state: DurableObjectState) {
         this.state = state;
@@ -71,6 +73,7 @@ export class WhotRoom {
             this.sessions.delete(server);
             if (this.sessions.size === 0) {
                 // Everyone left: reset room so the 4-digit code is immediately fresh
+                this.clearTurnTimer();
                 this.players = [];
                 this.gameState = null;
                 return;
@@ -139,11 +142,13 @@ export class WhotRoom {
         if (msg.type === 'PLAY_COMBO') {
             this.gameState = playCombo(this.gameState, player.seatIndex, msg.cards, msg.calledShape);
             this.moveSeq++;
+            this.resetTurnTimer();
             this.broadcastGameState();
         } else if (msg.type === 'DRAW') {
             const count = this.gameState.pendingPicks > 0 ? this.gameState.pendingPicks : 1;
             this.gameState = playerDrawCards(this.gameState, player.seatIndex, count);
             this.moveSeq++;
+            this.resetTurnTimer();
             this.broadcastGameState();
         }
     }
@@ -190,7 +195,32 @@ export class WhotRoom {
         }));
         this.gameState = raw;
         this.moveSeq++;
+        this.resetTurnTimer();
         this.broadcastGameState();
+    }
+
+    private clearTurnTimer() {
+        if (this.turnTimer) {
+            clearTimeout(this.turnTimer);
+            this.turnTimer = null;
+        }
+        this.turnDeadline = null;
+    }
+
+    private resetTurnTimer() {
+        this.clearTurnTimer();
+        if (!this.gameState || this.gameState.phase !== 'playing') return;
+
+        this.turnDeadline = Date.now() + 60_000;
+        this.turnTimer = setTimeout(() => {
+            if (!this.gameState || this.gameState.phase !== 'playing') return;
+            const seat = this.gameState.currentPlayerIndex;
+            const count = this.gameState.pendingPicks > 0 ? this.gameState.pendingPicks : 1;
+            this.gameState = playerDrawCards(this.gameState, seat, count);
+            this.moveSeq++;
+            this.resetTurnTimer();
+            this.broadcastGameState();
+        }, 60_000);
     }
 
     private broadcastRoomState() {
@@ -210,6 +240,7 @@ export class WhotRoom {
         return {
             ...this.gameState,
             moveSeq: this.moveSeq,
+            turnDeadline: this.turnDeadline ?? undefined,
             players: this.gameState.players.map((p, idx) => ({
                 ...p,
                 isHuman: idx === mySeat,

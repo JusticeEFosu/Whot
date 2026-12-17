@@ -106,6 +106,7 @@ export interface WhotGameState {
     houseRules: HouseRules; // Active house rules for this match
     aiDifficulty?: AIDifficulty; // AI difficulty level (defaults to 'medium')
     moveSeq?: number; // Monotonic move counter for online deduplication
+    turnDeadline?: number; // Epoch ms when current online turn expires
 }
 
 export type WhotActionType =
