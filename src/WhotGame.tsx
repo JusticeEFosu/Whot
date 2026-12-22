@@ -71,14 +71,13 @@ const Card: React.FC<{
 
     return (
         <motion.div
-            layoutId={!faceDown ? `card-${card.id}` : undefined}
             initial={faceDown ? { scale: 0.8, opacity: 0 } : { scale: 0.8, opacity: 0 }}
             animate={{
-                scale: isSelected ? 1.08 : 1,
-                y: isPlayable && !isSelected ? -4 : isSelected ? -24 : 0,
+                scale: isSelected ? 1.04 : 1,
+                y: 0,
                 opacity: 1,
             }}
-            whileHover={canInteract ? { scale: 1.12, y: isSelected ? -26 : -16, zIndex: 50 } : undefined}
+            whileHover={canInteract ? { scale: 1.08, y: -8, zIndex: 50 } : undefined}
             whileTap={canInteract ? { scale: 0.95 } : undefined}
             transition={{ type: 'spring', stiffness: 400, damping: 25 }}
             className={`whot-card ${sizeClass} ${playableClass} ${selectedClass} ${disabledClass}`}
@@ -189,7 +188,7 @@ const FlyingCard: React.FC<{
 };
 
 // ==================== SHAPE SELECTOR MODAL ====================
-const ShapeSelector: React.FC<{ onSelect: (shape: WhotShape) => void }> = ({ onSelect }) => {
+const ShapeSelector: React.FC<{ onSelect: (shape: WhotShape) => void; onCancel: () => void }> = ({ onSelect, onCancel }) => {
     const shapes: WhotShape[] = ['circle', 'triangle', 'cross', 'square', 'star'];
 
     return (
@@ -197,19 +196,19 @@ const ShapeSelector: React.FC<{ onSelect: (shape: WhotShape) => void }> = ({ onS
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50"
+            className="fixed inset-0 bg-black/20 flex items-start justify-center pt-16 z-50"
         >
             <motion.div
-                initial={{ scale: 0.8, opacity: 0 }}
+                initial={{ scale: 0.85, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
-                className="bg-gray-800 rounded-2xl p-6 border border-gray-700 shadow-2xl"
+                className="bg-gray-800/95 rounded-2xl p-5 border border-gray-600 shadow-2xl"
             >
-                <h3 className="text-lg font-bold text-white text-center mb-4">Choose a Shape</h3>
+                <h3 className="text-lg font-bold text-white text-center mb-3">Choose a Shape</h3>
                 <div className="grid grid-cols-3 gap-3">
                     {shapes.map(shape => (
                         <motion.button
                             key={shape}
-                            whileHover={{ scale: 1.1 }}
+                            whileHover={{ scale: 1.08 }}
                             whileTap={{ scale: 0.95 }}
                             className="p-2 rounded-xl transition-colors flex flex-col items-center gap-1 hover:bg-white/10"
                             onClick={() => onSelect(shape)}
@@ -223,6 +222,13 @@ const ShapeSelector: React.FC<{ onSelect: (shape: WhotShape) => void }> = ({ onS
                         </motion.button>
                     ))}
                 </div>
+                <button
+                    type="button"
+                    onClick={onCancel}
+                    className="mt-4 w-full py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold uppercase tracking-wider transition-colors"
+                >
+                    ← Back / Cancel
+                </button>
             </motion.div>
         </motion.div>
     );
@@ -323,9 +329,24 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const [playerName, setPlayerName] = useState<string>(() => getCookieName());
     const [houseRules, setHouseRules] = useState<HouseRules>(DEFAULT_HOUSE_RULES);
     const [showHouseRules, setShowHouseRules] = useState(false);
-    const [sessionScores, setSessionScores] = useState<Record<number, number>>({});
+    const [sessionScores, setSessionScores] = useState<Record<number, number>>(() => {
+        if (typeof localStorage === 'undefined') return {};
+        try {
+            const raw = localStorage.getItem('whot_session_scores');
+            return raw ? JSON.parse(raw) : {};
+        } catch {
+            return {};
+        }
+    });
     const [lastWinnerIndex, setLastWinnerIndex] = useState<number | null>(null);
     const [sessionAINames, setSessionAINames] = useState<string[]>(() => pickSessionAINames());
+
+    useEffect(() => {
+        if (typeof localStorage === 'undefined') return;
+        try {
+            localStorage.setItem('whot_session_scores', JSON.stringify(sessionScores));
+        } catch { /* ignore */ }
+    }, [sessionScores]);
 
     // Online multiplayer state
     const [isOnline, setIsOnline] = useState(false);
@@ -610,7 +631,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         setTimeout(() => {
             applyStateWithAnimation(newGame);
         }, 50);
-    }, [gameState, sessionAINames, playerCount, aiDifficulty, playerName, houseRules, lastWinnerIndex, applyStateWithAnimation]);
+    }, [isOnline, startingCards, gameState, sessionAINames, playerCount, aiDifficulty, playerName, houseRules, lastWinnerIndex, applyStateWithAnimation]);
 
     const handleExitToLobby = useCallback(() => {
         clearSavedRoomCode();
@@ -1076,7 +1097,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
             {/* Shape selector modal */}
             <AnimatePresence>
                 {(phase === 'choosing-shape' || (showShapePicker && phase === 'playing')) && (
-                    <ShapeSelector onSelect={handleShapeSelect} />
+                    <ShapeSelector onSelect={handleShapeSelect} onCancel={handleClearCombo} />
                 )}
             </AnimatePresence>
 
@@ -1262,11 +1283,10 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                                 {comboQueue.map((card, comboIndex) => (
                                     <motion.div
                                         key={`staged-${card.id}`}
-                                        layout
-                                        initial={{ opacity: 0, scale: 0.7 }}
+                                        initial={{ opacity: 0, scale: 0.9 }}
                                         animate={{ opacity: 1, scale: 1 }}
-                                        exit={{ opacity: 0, scale: 0.7 }}
-                                        transition={{ duration: 0.18 }}
+                                        exit={{ opacity: 0, scale: 0.9 }}
+                                        transition={{ duration: 0.15 }}
                                         className="whot-combo-staging__slot"
                                     >
                                         <Card
