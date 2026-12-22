@@ -1045,7 +1045,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
         return 'whot-seat--right';
     };
 
-    const handCards = humanPlayer.hand.filter(c => !comboQueue.some(q => q.id === c.id));
+    const handCards = humanPlayer.hand;
     const handOverlap = handCards.length <= 5 ? -6 : handCards.length === 6 ? -12 : -20;
     const splitHandRows = handCards.length >= 7
         ? [
@@ -1311,29 +1311,33 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                         <div key={rowIdx} className="whot-human-hand__row">
                             <div className="whot-human-hand__inner">
                                 <AnimatePresence>
-                                    {rowCards.map((card, index) => (
-                                        <motion.div
-                                            key={card.id}
-                                            layout
-                                            initial={{ opacity: 0, y: 60, scale: 0.5 }}
-                                            animate={{ opacity: 1, y: 0, scale: 1 }}
-                                            exit={{ opacity: 0, scale: 0.3, y: -80 }}
-                                            transition={{ duration: 0.3, delay: index * 0.02 }}
-                                            className="whot-human-hand__slot"
-                                            style={{
-                                                zIndex: index,
-                                                marginLeft: index === 0 ? 0 : handOverlap,
-                                            }}
-                                        >
-                                            <Card
-                                                card={card}
-                                                isPlayable={playableCards.some(c => c.id === card.id)}
-                                                isSelected={false}
-                                                onClick={() => handleToggleComboCard(card)}
-                                                index={index}
-                                            />
-                                        </motion.div>
-                                    ))}
+                                    {rowCards.map((card, index) => {
+                                        const isStaged = comboQueue.some(q => q.id === card.id);
+                                        return (
+                                            <motion.div
+                                                key={card.id}
+                                                initial={{ opacity: 0, y: 60, scale: 0.5 }}
+                                                animate={{ opacity: 1, y: 0, scale: 1 }}
+                                                exit={{ opacity: 0, scale: 0.3, y: -80 }}
+                                                transition={{ duration: 0.3, delay: index * 0.02 }}
+                                                className="whot-human-hand__slot"
+                                                style={{
+                                                    zIndex: index,
+                                                    marginLeft: index === 0 ? 0 : handOverlap,
+                                                    visibility: isStaged ? 'hidden' : 'visible',
+                                                    pointerEvents: isStaged ? 'none' : 'auto',
+                                                }}
+                                            >
+                                                <Card
+                                                    card={card}
+                                                    isPlayable={playableCards.some(c => c.id === card.id)}
+                                                    isSelected={false}
+                                                    onClick={() => handleToggleComboCard(card)}
+                                                    index={index}
+                                                />
+                                            </motion.div>
+                                        );
+                                    })}
                                 </AnimatePresence>
                             </div>
                         </div>
