@@ -52,20 +52,21 @@ interface WhotGameProps {
 const Card: React.FC<{
     card: WhotCard;
     isPlayable?: boolean;
+    showHint?: boolean;
     isSelected?: boolean;
     comboOrder?: number;
     onClick?: () => void;
     faceDown?: boolean;
     small?: boolean;
     index?: number;
-}> = ({ card, isPlayable, isSelected, comboOrder, onClick, faceDown, small, index = 0 }) => {
+}> = ({ card, isPlayable, showHint = true, isSelected, comboOrder, onClick, faceDown, small, index = 0 }) => {
     const imageSrc = faceDown
         ? '/assets/games/whot/card_back.png'
         : `/assets/games/whot/${card.shape}_${card.value}.png`;
 
-    const playableClass = isPlayable ? 'whot-card--playable' : '';
+    const playableClass = isPlayable && showHint ? 'whot-card--playable' : '';
     const selectedClass = isSelected ? 'whot-card--selected' : '';
-    const disabledClass = !isPlayable && !isSelected && onClick ? 'whot-card--disabled' : '';
+    const disabledClass = !isPlayable && !isSelected && onClick && showHint ? 'whot-card--disabled' : '';
     const sizeClass = small ? 'whot-card--small' : 'whot-card--normal';
     const canInteract = Boolean(onClick && (isPlayable || isSelected));
 
@@ -365,6 +366,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const mpClientRef = useRef<WhotMultiplayerClient | null>(null);
     const lastMoveSeqRef = useRef<number>(-1);
     const [turnSecondsLeft, setTurnSecondsLeft] = useState<number | null>(null);
+    const [showOnlineHint, setShowOnlineHint] = useState(false);
     const [isMuted, setIsMuted] = useState<boolean>(() => whotSound.isMuted());
 
     useEffect(() => {
@@ -844,6 +846,16 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const aiTurnInProgress = useRef(false);
 
     useEffect(() => {
+        if (!isOnline || !gameState || gameState.phase !== 'playing' || gameState.currentPlayerIndex !== 0 || isAnimating) {
+            setShowOnlineHint(false);
+            return;
+        }
+        setShowOnlineHint(false);
+        const id = window.setTimeout(() => setShowOnlineHint(true), 30000);
+        return () => window.clearTimeout(id);
+    }, [isOnline, gameState?.phase, gameState?.currentPlayerIndex, gameState?.moveSeq, isAnimating]);
+
+    useEffect(() => {
         if (!isOnline || !gameState || gameState.phase !== 'playing' || !gameState.turnDurationMs) {
             setTurnSecondsLeft(null);
             return;
@@ -1056,8 +1068,11 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const humanLastCard = humanPlayer.hand.length === 1;
     const scoreBucket: '2p' | '3p' | '4p' = gameState.players.length === 2 ? '2p' : gameState.players.length === 3 ? '3p' : '4p';
     const getPlayerWins = (player: { id: number; name: string }) =>
-        isOnline ? (mpScores[scoreBucket][player.name] || 0) : (sessionScores[player.id] || 0);
+        isOnline ? (mpScores[scoreBucket][player.name] || 0) : 0;
     const humanWins = getPlayerWins(humanPlayer);
+    const showPlayableHints = isOnline
+        ? showOnlineHint
+        : (aiDifficulty === 'easy' || aiDifficulty === 'medium');
 
     const getSeatClass = (aiIndex: number, totalAi: number): string => {
         if (totalAi === 1) return 'whot-seat--top';
@@ -1353,6 +1368,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                                                 <Card
                                                     card={card}
                                                     isPlayable={playableCards.some(c => c.id === card.id)}
+                                                    showHint={showPlayableHints}
                                                     isSelected={false}
                                                     onClick={() => handleToggleComboCard(card)}
                                                     index={index}
@@ -1389,7 +1405,9 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                                 {gameState.winner.isHuman ? 'YOU WIN!' : `${gameState.winner.name} Wins`}
                             </h3>
                             <p className="whot-gameover-card__subtitle">
-                                {gameState.players.map(p => `${p.name}: ${getPlayerWins(p)}`).join(' • ')}
+                                {isOnline
+                                    ? gameState.players.map(p => `${p.name}: ${getPlayerWins(p)}`).join(' • ')
+                                    : gameState.lastAction}
                             </p>
                             <div className="whot-gameover-card__actions">
                                 {(!isOnline || (mpClientRef.current && hostId === mpClientRef.current.playerId)) ? (
