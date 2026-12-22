@@ -329,13 +329,21 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const [playerName, setPlayerName] = useState<string>(() => getCookieName());
     const [houseRules, setHouseRules] = useState<HouseRules>(DEFAULT_HOUSE_RULES);
     const [showHouseRules, setShowHouseRules] = useState(false);
-    const [sessionScores, setSessionScores] = useState<Record<number, number>>(() => {
-        if (typeof localStorage === 'undefined') return {};
+    const [sessionScores, setSessionScores] = useState<Record<number, number>>({});
+    const [mpScores, setMpScores] = useState<Record<'2p' | '3p' | '4p', Record<string, number>>>(() => {
+        const empty = { '2p': {}, '3p': {}, '4p': {} };
+        if (typeof localStorage === 'undefined') return empty;
         try {
-            const raw = localStorage.getItem('whot_session_scores');
-            return raw ? JSON.parse(raw) : {};
+            const raw = localStorage.getItem('whot_mp_scores');
+            if (!raw) return empty;
+            const parsed = JSON.parse(raw);
+            return {
+                '2p': parsed['2p'] || {},
+                '3p': parsed['3p'] || {},
+                '4p': parsed['4p'] || {},
+            };
         } catch {
-            return {};
+            return empty;
         }
     });
     const [lastWinnerIndex, setLastWinnerIndex] = useState<number | null>(null);
@@ -344,9 +352,9 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     useEffect(() => {
         if (typeof localStorage === 'undefined') return;
         try {
-            localStorage.setItem('whot_session_scores', JSON.stringify(sessionScores));
+            localStorage.setItem('whot_mp_scores', JSON.stringify(mpScores));
         } catch { /* ignore */ }
-    }, [sessionScores]);
+    }, [mpScores]);
 
     // Online multiplayer state
     const [isOnline, setIsOnline] = useState(false);
@@ -894,6 +902,17 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                     ...prev,
                     [winnerId]: (prev[winnerId] || 0) + 1,
                 }));
+            } else {
+                const count = gameState.players.length;
+                const bucket: '2p' | '3p' | '4p' = count === 2 ? '2p' : count === 3 ? '3p' : '4p';
+                const winnerName = gameState.winner.name;
+                setMpScores(prev => ({
+                    ...prev,
+                    [bucket]: {
+                        ...prev[bucket],
+                        [winnerName]: (prev[bucket][winnerName] || 0) + 1,
+                    },
+                }));
             }
         }
     }, [gameState?.phase, gameState?.winner, isOnline]);
@@ -1035,7 +1054,10 @@ const WhotGame: React.FC<WhotGameProps> = () => {
     const fivesNeeded = gameState.pendingPickType === 'PICK_THREE' ? Math.ceil(gameState.pendingPicks / 3) : 0;
     const aiPlayers = gameState.players.slice(1);
     const humanLastCard = humanPlayer.hand.length === 1;
-    const humanWins = sessionScores[0] || 0;
+    const scoreBucket: '2p' | '3p' | '4p' = gameState.players.length === 2 ? '2p' : gameState.players.length === 3 ? '3p' : '4p';
+    const getPlayerWins = (player: { id: number; name: string }) =>
+        isOnline ? (mpScores[scoreBucket][player.name] || 0) : (sessionScores[player.id] || 0);
+    const humanWins = getPlayerWins(humanPlayer);
 
     const getSeatClass = (aiIndex: number, totalAi: number): string => {
         if (totalAi === 1) return 'whot-seat--top';
@@ -1109,7 +1131,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                         <AIPlayerSeat
                             key={player.id}
                             player={player}
-                            wins={sessionScores[player.id] || 0}
+                            wins={getPlayerWins(player)}
                             isActive={gameState.currentPlayerIndex === player.id}
                             seatClass={getSeatClass(idx, aiPlayers.length)}
                             refCallback={(el) => { playerRefs.current[idx + 1] = el; }}
@@ -1367,7 +1389,7 @@ const WhotGame: React.FC<WhotGameProps> = () => {
                                 {gameState.winner.isHuman ? 'YOU WIN!' : `${gameState.winner.name} Wins`}
                             </h3>
                             <p className="whot-gameover-card__subtitle">
-                                {gameState.players.map(p => `${p.name}: ${sessionScores[p.id] || 0}`).join(' • ')}
+                                {gameState.players.map(p => `${p.name}: ${getPlayerWins(p)}`).join(' • ')}
                             </p>
                             <div className="whot-gameover-card__actions">
                                 {(!isOnline || (mpClientRef.current && hostId === mpClientRef.current.playerId)) ? (
